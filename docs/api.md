@@ -26,9 +26,34 @@ This checks the installed Harbor version and bundled task. It needs no Docker da
 
 Check `package_checked`, `pending_registry_tasks` and, for a frozen profile, `exporter_checked` before a run. Validation cannot establish the image, actual provider snapshot, resource enforcement or bill.
 
+### Choose a training model
+
+Start a training plan without editing JSON. This example keeps the fruit-count task, package and limits. Replace the sample limits with the actual budget before connecting a policy.
+
+```python
+import openclaw_gym as gym
+
+sample = gym.Manifest.practice()
+plan = gym.Manifest.training(
+    trials=sample.trials,
+    openclaw=sample.openclaw,
+    limits=sample.limits,
+    model=gym.Model(
+        provider="local",
+        requested="my-model",
+        resolved=None,
+        thinking="off",
+        service_tier=None,
+    ),
+)
+plan.save("training.json", indent=2)
+```
+
+Use `gym.Package` for a different pinned OpenClaw build and `gym.Limits` for request, token and time budgets. Pass `usd_per_million=gym.Prices(...)` when you know all three rates. The builder sets the split to `train` and rejects registry tasks. Use [the frozen evaluation builder](evaluation.md#frozen-terminal-bench-profile) for Terminal-Bench.
+
 ### Add a local task
 
-Use a trusted training plan with the correct model, limits and package. Store the task under `TASKS_DIR/ORG/NAME`. Keep the agent instruction, environment and verifier together. Harbor computes the digest from those files.
+Use a trusted training plan with your model, limits and package. Store the task under `TASKS_DIR/ORG/NAME`. Keep the agent instruction, environment and verifier together. Harbor computes the digest from those files.
 
 ```python
 from pathlib import Path

@@ -79,6 +79,7 @@ REFERENCE_EXPORTER = Exporter(
 )
 
 
+ArtifactTransfer = Literal["safe-directory-modes-v1"]
 EvaluationTransport = Literal["buffered-responses-to-sse", "incremental-sse"]
 EvaluationMode = Literal[
     "terminal-bench-2026-12-16", "terminal-bench-task-native-2026-12-16"
@@ -230,7 +231,7 @@ class Manifest(JsonRecord):
         default=None, exclude_if=lambda value: value is None
     )
     harbor: Literal["0.27.0"]
-    artifact_transfer: Literal["safe-directory-modes-v1"] | None = Field(
+    artifact_transfer: ArtifactTransfer | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
     openclaw: Package
@@ -285,6 +286,32 @@ class Manifest(JsonRecord):
     def practice(cls) -> Self:
         """Load the bundled training plan, even outside a source checkout."""
         return cls.load(Path(__file__).with_name("practice.json"))
+
+    @classmethod
+    def training(
+        cls,
+        *,
+        trials: tuple[TrialSpec, ...],
+        openclaw: Package,
+        model: Model,
+        limits: Limits,
+        usd_per_million: Prices | None = None,
+        node_version: str | None = None,
+        artifact_transfer: ArtifactTransfer | None = None,
+    ) -> Self:
+        """Start a training plan with explicit task, build, model and budget inputs."""
+        return cls(
+            schema_version="openclaw-gym/v1",
+            split="train",
+            harbor="0.27.0",
+            trials=trials,
+            openclaw=openclaw,
+            model=model,
+            limits=limits,
+            usd_per_million=usd_per_million,
+            node_version=node_version,
+            artifact_transfer=artifact_transfer,
+        )
 
     @classmethod
     def terminal_bench(

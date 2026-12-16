@@ -245,3 +245,46 @@ def test_python_and_module_cli_validate_the_same_pins_offline(tmp_path):
     invalid.write_bytes(b"wrong package")
     with pytest.raises(ValueError, match="digest"):
         asyncio.run(gym.validate(plan, package=invalid))
+
+
+def test_training_builder_preserves_pins_without_inheriting_a_profile():
+    sample = gym.Manifest.practice()
+    plan = gym.Manifest.training(
+        trials=sample.trials,
+        openclaw=sample.openclaw,
+        limits=sample.limits,
+        model=sample.model,
+    )
+    assert plan.digest == sample.digest
+    trainer = gym.Model(
+        provider="local",
+        requested="my-model",
+        resolved=None,
+        thinking="medium",
+        service_tier=None,
+    )
+    local = gym.Manifest.training(
+        trials=sample.trials,
+        openclaw=sample.openclaw,
+        limits=sample.limits,
+        model=trainer,
+        node_version="24.22.3",
+        artifact_transfer="safe-directory-modes-v1",
+    )
+    assert local.model == trainer and local.digest != sample.digest
+    assert local.split == "train" and local.evaluation is None
+    assert local.usd_per_million is None
+    local.check_inputs()
+
+
+def test_training_builder_rejects_an_evaluation_registry_task():
+    from .evaluation.fixtures import evaluation, parse
+
+    held_out = parse(evaluation())
+    with pytest.raises(ValueError, match="evaluation only"):
+        gym.Manifest.training(
+            trials=held_out.trials,
+            openclaw=held_out.openclaw,
+            limits=held_out.limits,
+            model=held_out.model,
+        )
