@@ -11,9 +11,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from time import monotonic_ns
 
-from harbor.environments.base import ExecResult, OutputCallback
+from harbor.environments.base import BaseEnvironment, ExecResult, OutputCallback
 from harbor.environments.docker.docker import DockerEnvironment
 from harbor.models.task.artifacts import with_convention_entry
+from harbor.models.task.task import Task
+from harbor.models.task.verifier_mode import resolve_effective_verifier_env_config
 from harbor.trial.artifact_handler import artifact_host_path
 from harbor.trial.trial import Trial
 
@@ -38,6 +40,10 @@ class Runtime:
 class _Scope:
     records: list[Runtime]
     terminal_bench: bool
+    agent: BaseEnvironment
+    agent_resources: Resources | None = None
+    verifier_resources: Resources | None = None
+    verifier_project: str | None = None
     sources: dict[str, Path] = field(default_factory=dict)
 
 
@@ -93,7 +99,25 @@ def _ack_sink(process: asyncio.subprocess.Process) -> streaming.ObserveAck | Non
 
 @contextmanager
 def observe(trial: Trial, plan: Manifest, records: list[Runtime]) -> Generator[None]:
-    scope = _Scope(records, terminal_bench=plan.evaluation is not None)
+    scope = _Scope(
+        records,
+        terminal_bench=plan.evaluation is not None,
+        agent=trial.agent_environment,
+    )
+    if plan.evaluation:
+        # Harbor mutates runtime configs when applying overrides. Retain expected
+        # phase resources from the task bytes, not those mutable runtime objects.
+        declared = Task(trial.task.task_dir)
+        scope.agent_resources = plan.evaluation.resources(
+            Resources.declared(declared.config.environment)
+        )
+        verifier = resolve_effective_verifier_env_config(declared.config, None)
+        if verifier is not None:
+            scope.verifier_resources = plan.evaluation.resources(
+                Resources.declared(verifier)
+            )
+            # Single-instruction trials use Harbor's "trial" verifier key.
+            scope.verifier_project = trial._separate_verifier_session_id("trial")
     if plan.artifact_transfer:
         entries = with_convention_entry(
             [*trial.task.config.artifacts, *trial.config.artifacts],
@@ -203,7 +227,16 @@ class ObservedDocker(DockerEnvironment):
     async def start(self, force_build: bool) -> None:
         scope = _scope.get()
         resources = Resources.declared(self.task_env_config)
-        if scope.terminal_bench and resources != resources.with_terminal_bench_limits():
+        if (
+            scope.terminal_bench
+            and self is not scope.agent
+            and self.session_id != scope.verifier_project
+        ):
+            raise RuntimeError("unexpected Terminal-Bench environment")
+        expected = (
+            scope.agent_resources if self is scope.agent else scope.verifier_resources
+        )
+        if scope.terminal_bench and resources != expected:
             raise RuntimeError(
                 "Harbor environment differs from the Terminal-Bench limits"
             )

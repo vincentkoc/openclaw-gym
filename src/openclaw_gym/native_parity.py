@@ -7,7 +7,9 @@ import shutil
 from contextlib import redirect_stdout
 from pathlib import Path
 from secrets import token_hex
+from typing import get_args
 
+from harbor.models.task.task import Task
 from harbor.publisher.packager import Packager
 
 from openclaw_gym import cli
@@ -18,6 +20,7 @@ from openclaw_gym.manifest import (
     REFERENCE_LIMITS,
     REFERENCE_OPENCLAW,
     Evaluation,
+    EvaluationMode,
     Manifest,
     Model,
     Resources,
@@ -45,14 +48,17 @@ def make_task(root: Path) -> tuple[TaskRef, str]:
     ), challenge
 
 
-def make_plan(task: TaskRef, name: str) -> Manifest:
+def make_plan(
+    task: TaskRef,
+    name: str,
+    *,
+    mode: EvaluationMode = "terminal-bench-2026-12-16",
+) -> Manifest:
     return Manifest(
         schema_version="openclaw-gym/v1",
         split="evaluation",
         harbor="0.27.0",
-        evaluation=Evaluation(
-            mode="terminal-bench-2026-12-16", transport="incremental-sse"
-        ),
+        evaluation=Evaluation(mode=mode, transport="incremental-sse"),
         openclaw=REFERENCE_OPENCLAW,
         node_version="24.22.3",
         artifact_transfer="safe-directory-modes-v1",
@@ -69,25 +75,32 @@ def make_plan(task: TaskRef, name: str) -> Manifest:
     )
 
 
-def _check_projects(trace: Trace, plan: Manifest, output: Path) -> None:
+def _check_projects(
+    trace: Trace, plan: Manifest, output: Path, verifier_resources: Resources
+) -> None:
     if (
-        trace.manifest != plan
+        plan.evaluation is None
+        or trace.manifest != plan
         or not trace.harbor_trial_id
         or len(trace.environments) != 2
     ):
         raise ValueError("missing the expected Harbor trial and separate verifier")
     agent, verifier = trace.environments
+    expected = (
+        plan.evaluation.resources(trace.spec.task.resources),
+        plan.evaluation.resources(verifier_resources),
+    )
     if (
         agent.project != f"{trace.attempt}__env"
         or verifier.project != f"{trace.attempt}__verifier__trial"
         or agent.container_id == verifier.container_id
         or not all(
-            e.resources == trace.spec.task.resources
+            e.resources == resources
             and e.container_id
             and e.image_id
             and e.containers_removed
             and e.project_removed
-            for e in trace.environments
+            for e, resources in zip(trace.environments, expected, strict=True)
         )
         or any(output.rglob(".verifier-artifacts-*"))
     ):
@@ -137,7 +150,10 @@ def run_case(
     args: argparse.Namespace, task: TaskRef, challenge: str, *, truncated: bool
 ) -> Payload:
     name = "truncated" if truncated else "roundtrip"
-    plan = make_plan(task, name)
+    plan = make_plan(task, name, mode=args.mode)
+    verifier_resources = task.verify(Task(task.path(args.output)))
+    if verifier_resources is None:
+        raise ValueError("native fixture requires a separate verifier")
     manifest = args.output / f"{name}.json"
     manifest.write_text(plan.model_dump_json(indent=2) + "\n")
     output = args.output / name
@@ -158,7 +174,7 @@ def run_case(
             )
         )
     trace = Trace.load(output / "0001.json")
-    _check_projects(trace, plan, output)
+    _check_projects(trace, plan, output, verifier_resources)
     transport = server.evidence(trace)
     _check_outcome(trace, truncated, code)
     meta = trace.agent_metadata or {}
@@ -220,6 +236,7 @@ def run(args: argparse.Namespace) -> None:
         "simulated_responses": True,
         "harbor": "0.27.0",
         "task_digest": task.digest,
+        "evaluation_mode": args.mode,
         "transport": "incremental-sse",
         "openclaw": REFERENCE_OPENCLAW.model_dump(),
         "exporter": REFERENCE_EXPORTER.model_dump(),
@@ -245,6 +262,12 @@ def main() -> None:
     )
     parser.add_argument(
         "--output", required=True, type=Path, help="fresh private directory"
+    )
+    parser.add_argument(
+        "--mode",
+        choices=get_args(EvaluationMode),
+        default="terminal-bench-2026-12-16",
+        help="resource profile to qualify; the historical profile remains the default",
     )
     args = parser.parse_args()
     os.umask(0o077)
