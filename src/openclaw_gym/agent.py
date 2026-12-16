@@ -26,6 +26,8 @@ NVM_INSTALL = (
 
 
 class PolicyAgent(OpenClaw):
+    _HEADLESS_TOOL_DENY = (*OpenClaw._HEADLESS_TOOL_DENY, "ask_user")
+
     plan: Manifest
     package: Path
     exporter_package: Path | None = None

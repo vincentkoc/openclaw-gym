@@ -31,6 +31,10 @@ def test_harbor_resolves_the_installed_agent_and_retains_raw_grades(
         assert trial.verifier_timeout_sec == 30
         assert isinstance(trial.agent, PolicyAgent)
         assert trial.agent.extra_env == {}
+        assert trial.agent._build_full_openclaw_config()["tools"]["deny"] == [
+            "message",
+            "ask_user",
+        ]
         assert isinstance(trial.agent_environment, ObservedDocker)
         assert config.environment.delete
         assert "host-test-value" not in config.model_dump_json()
