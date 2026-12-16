@@ -52,3 +52,18 @@ python tests/timeout_smoke.py openclaw-2026.11.5.tgz --interrupt
 - The timeout checks leave the first request unanswered until the deadline or SIGTERM. Expect a disconnected client, the full reservation held, the exact project removed and no second trial.
 
 For the frozen profile, use the [native evaluation fixture](docs/evaluation.md#run-the-native-evaluation-fixture) with the original packages. The offline checks cannot establish native parity.
+
+## Check the OpenEnv Space
+
+On an isolated worker with Docker, install the OpenEnv extra and use a new output directory. Run these commands serially.
+
+```sh
+openclaw-gym hf space --output runs/space
+docker build -t openclaw-practice runs/space
+python tests/space_smoke.py openclaw-practice runs/space
+openenv validate runs/space --level runtime --local
+```
+
+The [native check](tests/space_smoke.py) uses read-only containers with 2 CPUs and 4 GiB of memory. It checks the wrong answer, a fresh reset, disconnect cleanup, both clients and both runtime users. Expect rewards of 0 and 1. It removes each container by ID.
+
+The SDK can report successful startup even if OpenClaw cannot make its first request. Keep the graded check alongside the SDK report. OpenEnv 1.0.0 skips some unimplemented checks and reports a warning.

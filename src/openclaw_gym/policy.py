@@ -2,10 +2,13 @@
 
 import json
 from pathlib import Path
+from typing import Literal
 
 from openclaw_gym.episode import Payload
 from openclaw_gym.manifest import Manifest
 
+PracticeTool = Literal["read", "write", "finish"]
+PRACTICE_MODEL = "fruit-counter-v1"
 BRIDGE = Path(__file__).with_name("bridge.mjs")
 EVENTS = ".openclaw/trajectory-exports/episode/events.jsonl"
 
@@ -109,21 +112,26 @@ def as_stream(response: Payload) -> bytes:
 
 def practice(request: Payload) -> Payload:
     """Read the input through OpenClaw and decide what to write from the tool result."""
-    if request.get("model") != "fruit-counter-v1":
+    if request.get("model") != PRACTICE_MODEL:
         raise ValueError("unexpected fixture model")
     last = request["input"][-1]
     if last.get("type") != "function_call_output":
-        name = "read"
+        return practice_action("read")
+    if last.get("call_id") == "call_read":
+        return practice_action("write", last["output"].splitlines().count("pear"))
+    if last.get("call_id") == "call_write":
+        return practice_action("finish")
+    raise ValueError("unexpected fixture tool reply")
+
+
+def practice_action(name: PracticeTool, count: int | None = None) -> Payload:
+    """Build one fixed-path tool call or the final assistant message."""
+    if name == "read":
         args = {"path": "fruit.txt"}
-    elif last.get("call_id") == "call_read":
-        name = "write"
-        count = last["output"].splitlines().count("pear")
+    elif name == "write" and count is not None:
         args = {"path": "out/count.txt", "content": f"{count}\n"}
-    elif last.get("call_id") == "call_write":
-        name = "finish"
-        args = {}
-    else:
-        raise ValueError("unexpected fixture tool reply")
+    elif name != "finish":
+        raise ValueError("expected read, write with a count, or finish")
 
     item: Payload
     if name == "finish":
@@ -145,6 +153,6 @@ def practice(request: Payload) -> Payload:
         "id": f"resp_{name}",
         "object": "response",
         "status": "completed",
-        "model": request["model"],
+        "model": PRACTICE_MODEL,
         "output": [dict(item, status="completed")],
     }

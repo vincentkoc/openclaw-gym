@@ -1,0 +1,9 @@
+{
+  "plan_schema_version": "1",
+  "reset": {"episode_id": "practice-check", "seed": 0},
+  "actions": [
+    {"operation": "read"},
+    {"operation": "write", "count": 3},
+    {"operation": "finish"}
+  ]
+}
