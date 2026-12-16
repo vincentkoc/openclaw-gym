@@ -78,17 +78,25 @@ def response_charge(
     return inputs + output if usage.total is None else usage.total
 
 
-def accounting(plan: Manifest, turns: Sequence[Turn]) -> dict[str, Any]:
-    """Report observed counts, pricing coverage and ceilings independently."""
-    prices = plan.usd_per_million
-    observations = [turn.usage for turn in turns]
+def observed_totals(
+    observations: Sequence[Usage],
+) -> tuple[dict[str, int], dict[str, int | None]]:
+    """Expose a token count only if every decision reported that dimension."""
     coverage = {}
     totals: dict[str, int | None] = {}
     for key in ("input", "cached", "output"):
         values = [getattr(item, key) for item in observations]
         known = [value for value in values if value is not None]
         coverage[key] = len(known)
-        totals[key] = sum(known) if known and len(known) == len(turns) else None
+        totals[key] = sum(known) if known and len(known) == len(observations) else None
+    return coverage, totals
+
+
+def accounting(plan: Manifest, turns: Sequence[Turn]) -> dict[str, Any]:
+    """Report observed counts, pricing coverage and ceilings independently."""
+    prices = plan.usd_per_million
+    observations = [turn.usage for turn in turns]
+    coverage, totals = observed_totals(observations)
 
     # An unanswered or invalid decision never releases its reservation.
     held = [

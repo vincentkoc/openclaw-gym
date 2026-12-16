@@ -11,6 +11,9 @@ import { setTimeout as delay } from "node:timers/promises";
 const [root, packageRoot] = process.argv.slice(2);
 const json = async (path) => JSON.parse(await readFile(path, "utf8"));
 const job = await json(join(root, "job.json"));
+if (job.nodeVersion && job.nodeVersion !== process.versions.node) {
+  throw new Error("OpenClaw Node runtime mismatch");
+}
 const pkg = await json(join(packageRoot, "package.json"));
 const build = await json(join(packageRoot, "dist/build-info.json"));
 if (

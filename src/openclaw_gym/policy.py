@@ -37,6 +37,7 @@ def launch(plan: Manifest, instruction: str, config: Payload) -> Payload:
     }
     return {
         "package": plan.openclaw.model_dump(),
+        "nodeVersion": plan.node_version,
         "thinking": plan.model.thinking,
         "instruction": instruction,
         "config": config,
