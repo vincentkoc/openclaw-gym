@@ -7,7 +7,9 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
+from harbor.models.task.config import EnvironmentConfig
 from harbor.models.task.task import Task
+from harbor.models.task.verifier_mode import resolve_effective_verifier_env_config
 from harbor.publisher.packager import Packager
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
 
@@ -102,6 +104,19 @@ class Resources(Record):
     storage_mb: PositiveInt
     gpus: int = Field(ge=0, le=0)
 
+    @classmethod
+    def declared(cls, env: EnvironmentConfig) -> Self:
+        if env.tpu:
+            raise ValueError("expected a CPU task")
+        return cls.model_validate(
+            {
+                "cpus": env.cpus,
+                "memory_mb": env.memory_mb,
+                "storage_mb": env.storage_mb,
+                "gpus": env.gpus or 0,
+            }
+        )
+
 
 class TaskRef(Record):
     source: Literal["bundled", "local", "registry"]
@@ -110,20 +125,24 @@ class TaskRef(Record):
     resources: Resources
     reward_key: Name
 
+    def path(self, tasks_dir: Path | None) -> Path:
+        if self.source == "bundled":
+            return PRACTICE
+        if self.source == "local" and tasks_dir is not None:
+            return (tasks_dir / self.name).resolve()
+        raise ValueError("local task requires --tasks-dir")
+
     def verify(self, task: Task) -> None:
         digest, _ = Packager.compute_content_hash(task.task_dir)
         if task.name != self.name or f"sha256:{digest}" != self.digest:
             raise ValueError("Harbor task name or digest mismatch")
         if task.has_steps:
             raise ValueError("expected a single-instruction Harbor task")
-        env = task.config.environment
-        if (env.cpus, env.memory_mb, env.storage_mb, env.gpus or 0) != (
-            self.resources.cpus,
-            self.resources.memory_mb,
-            self.resources.storage_mb,
-            0,
-        ) or env.tpu is not None:
+        if Resources.declared(task.config.environment) != self.resources:
             raise ValueError("Harbor task resource mismatch")
+        verifier = resolve_effective_verifier_env_config(task.config, None)
+        if verifier is not None:
+            Resources.declared(verifier)  # Also require bounded CPU-only verification.
 
 
 class TrialSpec(Record):
@@ -163,17 +182,14 @@ class Manifest(Record):
         payload = self.model_dump_json().encode()
         return "sha256:" + hashlib.sha256(payload).hexdigest()
 
-    def check_inputs(self, tasks_dir: Path | None = None) -> None:
+    def check_runtime(self) -> None:
         if version("harbor") != self.harbor:
             raise ValueError("installed Harbor version differs from the manifest")
+
+    def check_inputs(self, tasks_dir: Path | None = None) -> None:
+        self.check_runtime()
         for trial in self.trials:
             task = trial.task
             if task.source == "registry":
                 continue  # Harbor resolves the immutable ref at trial creation.
-            if task.source == "local":
-                if tasks_dir is None:
-                    raise ValueError("local task requires --tasks-dir")
-                path = tasks_dir / task.name
-            else:
-                path = PRACTICE
-            task.verify(Task(path))
+            task.verify(Task(task.path(tasks_dir)))
