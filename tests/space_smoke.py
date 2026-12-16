@@ -1,0 +1,152 @@
+"""Exercise a local practice image on a disposable Docker worker."""
+
+import json
+import subprocess
+import sys
+import time
+from contextlib import contextmanager
+from http.client import HTTPException
+from pathlib import Path
+from urllib.request import urlopen
+
+from openenv import GenericEnvClient
+
+
+def docker(*args):
+    return subprocess.check_output(["docker", *args], text=True, timeout=60).strip()
+
+
+def inspect(container):
+    (record,) = json.loads(docker("inspect", container))
+    assert record["Id"] == container
+    return record
+
+
+@contextmanager
+def worker(image, *, user=None):
+    container = docker(
+        "create",
+        "--init",
+        "--cpus=2",
+        "--memory=4g",
+        "--read-only",
+        *(["--user", user] if user else []),
+        "--tmpfs",
+        "/tmp:rw,nosuid,nodev,mode=1777",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+        "-p",
+        "127.0.0.1::8000",
+        image,
+    )
+    try:
+        docker("start", container)
+        record = inspect(container)
+        limits = record["HostConfig"]
+        assert limits["NanoCpus"] == 2_000_000_000 and limits["Memory"] == 4096 << 20
+        assert limits["ReadonlyRootfs"]
+        assert record["Config"]["User"] == (user or "1000:1000")
+        assert not (limits["Privileged"] or limits["Devices"] or limits["PidMode"])
+        assert all(m["Type"] == "tmpfs" for m in record["Mounts"])
+        (binding,) = record["NetworkSettings"]["Ports"]["8000/tcp"]
+        assert binding["HostIp"] == "127.0.0.1"
+        url = f"http://127.0.0.1:{binding['HostPort']}"
+        deadline = time.monotonic() + 90
+        while True:
+            try:
+                with urlopen(url + "/health", timeout=2) as response:
+                    assert response.status == 200
+                    break
+            except (OSError, HTTPException):
+                if (
+                    not inspect(container)["State"]["Running"]
+                    or time.monotonic() >= deadline
+                ):
+                    raise RuntimeError("Space failed to start") from None
+                time.sleep(0.5)
+        yield container, url
+    finally:
+        if inspect(container)["State"]["Running"]:
+            docker("stop", "--time", "15", container)
+        assert docker("rm", container) == container
+        assert not docker("container", "ls", "-aq", "--filter", f"id={container}")
+        print("verified exact container removal", flush=True)
+
+
+def check_cleanup(container):
+    deadline = time.monotonic() + 15
+    while True:
+        probe = docker(
+            "exec",
+            container,
+            "python",
+            "-c",
+            """
+from pathlib import Path
+root = Path('/tmp')
+active = (root / 'openclaw-practice').is_symlink() or any(root.glob('episode-*'))
+node = any(p.resolve().name == 'node' for p in Path('/proc').glob('[0-9]*/exe'))
+print('pending' if active or node else 'clear')
+""",
+        )
+        if probe == "clear":
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Space left a child process or private session")
+        time.sleep(0.2)
+
+
+def run(image, space):
+    with worker(image) as (container, url):
+        with GenericEnvClient(base_url=url, message_timeout_s=180) as client:
+            first = client.reset()
+            assert not first.done and first.observation["next_operation"] == "read", (
+                first.observation["status"]
+            )
+            assert (
+                client.step({"operation": "read"}).observation["next_operation"]
+                == "write"
+            )
+            written = client.step({"operation": "write", "count": 0})
+            assert written.observation["next_operation"] == "finish"
+            assert docker("exec", container, "cat", "/app/out/count.txt") == "0"
+            frame = client.step({"operation": "finish"})
+            assert (
+                frame.done
+                and frame.reward == 0
+                and frame.observation["status"] == "graded"
+            )
+            check_cleanup(container)
+            print("verified wrong answer and reward 0", flush=True)
+            assert not client.reset().done
+            assert (
+                docker("exec", container, "test", "!", "-e", "/app/out/count.txt") == ""
+            )
+        check_cleanup(container)
+        print("verified reset and disconnect cleanup", flush=True)
+        result = subprocess.run(
+            [sys.executable, space / "client.py", "--port", url.rsplit(":", 1)[1]],
+            check=True,
+            stdout=subprocess.PIPE,
+            text=True,
+            timeout=180,
+        )
+        assert result.stdout.strip() == "reward 1.0"
+        check_cleanup(container)
+        print("verified packaged client and reward 1", flush=True)
+
+    # OpenEnv's Docker validator overrides USER. A passing startup probe alone
+    # does not prove this user can launch OpenClaw and reach the grader.
+    with worker(image, user="65532:65532") as (container, url):
+        report = subprocess.check_output(
+            ["openclaw-gym", "hf", "play", "--port", url.rsplit(":", 1)[1]],
+            text=True,
+            timeout=180,
+        )
+        assert json.loads(report) == {"status": "graded", "reward": 1.0}
+        check_cleanup(container)
+        print("verified validator UID and CLI reward 1", flush=True)
+
+
+if __name__ == "__main__":
+    run(sys.argv[1], Path(sys.argv[2]))
