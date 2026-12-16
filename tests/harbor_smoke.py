@@ -1,7 +1,8 @@
-"""Opt-in end-to-end checks. Only the policy changes between grader controls."""
+"""Opt-in end-to-end CLI check and policy controls against the same grader."""
 
 import asyncio
 import json
+import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -12,8 +13,33 @@ from openclaw_gym.manifest import Manifest
 from openclaw_gym.policy import practice
 from openclaw_gym.trace import Trace
 
+EXAMPLE = Path("examples/practice.json")
 
-async def smoke(plan: Manifest, package: Path, output: Path, mode: str) -> None:
+
+def cli(*args):
+    result = subprocess.run(
+        ["openclaw-gym", *args], check=True, capture_output=True, text=True
+    )
+    return json.loads(result.stdout)
+
+
+def positive(package: Path, root: Path) -> Trace:
+    output = root / "run"
+    report = cli("run", EXAMPLE, "--package", package, "--output", output)
+    path = output / "0001.json"
+    trace = Trace.load(path)
+    assert report == {"trace": path.name, **trace.summary()}
+    assert cli("replay", path) == {"frames": 4, **trace.summary()}
+    transitions = root / "rows.jsonl"
+    assert cli("export", path, "--output", transitions) == {"transitions": 3}
+    rows = [json.loads(row) for row in transitions.read_text().splitlines()]
+    assert [r["reward"] for r in rows] == [0.0, 0.0, 1.0]
+    assert rows[-1]["terminated"] and len(rows[-1]["episode"]["tools"]) == 2
+    return trace
+
+
+async def control(package: Path, output: Path, mode: str) -> Trace:
+    plan = Manifest.model_validate_json(await asyncio.to_thread(EXAMPLE.read_bytes))
     spec = plan.trials[0]
     driver = HarborDriver(plan, spec, package, output)
     async with Episode(plan, spec, driver) as env:
@@ -22,60 +48,51 @@ async def smoke(plan: Manifest, package: Path, output: Path, mode: str) -> None:
             if mode == "cancel":
                 break
             reply = practice(frame.observation)
-            if mode == "wrong" and reply["id"] == "resp_write":
+            if reply["id"] == "resp_write":
                 reply["output"][0]["arguments"] = json.dumps(
                     {"path": "out/count.txt", "content": "0\n"}
                 )
             frame = await env.step(reply)
-
-    assert env.outcome is not None
-    print(
-        mode,
-        env.outcome.status,
-        env.outcome.error_type,
-        env.elapsed_ms,
-        driver.runtimes,
-    )
-    assert len(driver.runtimes) == 1
-    record = driver.runtimes[0]
-    assert record.image_id and record.containers_removed
     trace = await asyncio.to_thread(Trace.capture, env)
-    path = driver.private / "trace.json"
-    await asyncio.to_thread(trace.save, path)
-    loaded = await asyncio.to_thread(Trace.load, path)
-    assert loaded == trace
-    assert loaded.environments[0].image_id == record.image_id
+    if mode == "wrong":
+        assert driver.result and driver.result.verifier_result
+        assert driver.result.verifier_result.rewards == {"reward": 0.0}
+        assert list(trace.replay())[-1] == frame
+    return trace
+
+
+def verify(trace: Trace, mode: str) -> None:
+    print(mode, trace.summary())
+    assert len(trace.environments) == 1
+    record = trace.environments[0]
+    assert record.image_id and record.containers_removed
     if mode == "cancel":
-        assert list(loaded.replay())[-1].truncated
-        assert env.outcome.status == "cancelled"
-        assert len(env.turns) == 1 and env.turns[0].response is None
+        assert trace.outcome.status == "cancelled"
+        assert len(trace.turns) == 1 and trace.turns[0].response is None
+        assert list(trace.replay())[-1].truncated
         return
 
     score = 1.0 if mode == "correct" else 0.0
-    assert frame.terminated and not frame.truncated and frame.reward == score
-    assert driver.result and driver.result.verifier_result
-    assert driver.result.verifier_result.rewards == {"reward": score}
-    assert driver.result.agent_result and driver.result.agent_result.metadata
-    metadata = driver.result.agent_result.metadata
-    assert metadata["uid"] != 0 and not metadata["workspace_writable"]
-    assert metadata["runtime"]["requests"] == len(env.turns) == 3
+    assert trace.outcome.status == "graded" and trace.outcome.rewards == {
+        "reward": score
+    }
+    metadata = trace.agent_metadata
+    assert metadata and metadata["uid"] != 0 and not metadata["workspace_writable"]
+    assert metadata["runtime"]["requests"] == len(trace.turns) == 3
     assert metadata["runtime"]["exported"]
-    assert list(loaded.replay())[-1] == frame
-    assert await asyncio.to_thread(loaded.export, output / "rows.jsonl") == 3
-    evidence = loaded.native
+    evidence = trace.native
     assert evidence is not None
-    assert evidence.summary(env.turns)["response_ids_match"]
+    assert evidence.summary(trace.turns)["response_ids_match"]
     assert not (evidence.malformed or evidence.duplicates or evidence.unmatched_results)
     assert all(tool.success and tool.settled_at for tool in evidence.tools)
-    calls = [tool.name for tool in evidence.tools]
-    assert calls == ["read", "write"]
-    print("Harbor grade", score, "native calls", calls, "non-root, workspace read-only")
+    assert [tool.name for tool in evidence.tools] == ["read", "write"]
 
 
 if __name__ == "__main__":
-    plan = Manifest.model_validate_json(Path("examples/practice.json").read_bytes())
-    for mode in (
-        ["correct", "wrong", "cancel"] if "--controls" in sys.argv else ["correct"]
-    ):
-        with TemporaryDirectory() as directory:
-            asyncio.run(smoke(plan, Path(sys.argv[1]), Path(directory), mode))
+    package = Path(sys.argv[1])
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        verify(positive(package, root), "correct")
+        if "--controls" in sys.argv:
+            for mode in ("wrong", "cancel"):
+                verify(asyncio.run(control(package, root, mode)), mode)
