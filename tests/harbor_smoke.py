@@ -10,6 +10,7 @@ from openclaw_gym.episode import Episode
 from openclaw_gym.harbor import HarborDriver
 from openclaw_gym.manifest import Manifest
 from openclaw_gym.policy import practice
+from openclaw_gym.timing import read_events
 
 
 async def smoke(plan: Manifest, package: Path, output: Path, mode: str) -> None:
@@ -52,15 +53,11 @@ async def smoke(plan: Manifest, package: Path, output: Path, mode: str) -> None:
     assert metadata["uid"] != 0 and not metadata["workspace_writable"]
     assert metadata["runtime"]["requests"] == len(env.turns) == 3
     assert metadata["runtime"]["exported"]
-    events = [
-        json.loads(line)
-        for line in (driver.private / "events.jsonl").read_bytes().splitlines()
-    ]
-    calls = [
-        e["data"]["name"]
-        for e in events
-        if e["source"] == "runtime" and e["type"] == "tool.call"
-    ]
+    evidence = await asyncio.to_thread(read_events, driver.private / "events.jsonl")
+    assert evidence.summary(env.turns)["response_ids_match"]
+    assert not (evidence.malformed or evidence.duplicates or evidence.unmatched_results)
+    assert all(tool.success and tool.settled_at for tool in evidence.tools)
+    calls = [tool.name for tool in evidence.tools]
     assert calls == ["read", "write"]
     print("Harbor grade", score, "native calls", calls, "non-root, workspace read-only")
 

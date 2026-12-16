@@ -71,3 +71,9 @@ The controls run serially. The first policy writes the correct answer. The secon
 For the Python API, pass `HarborDriver(plan, spec, package, output, tasks_dir=None)` from `openclaw_gym.harbor` to `Episode` with the same plan and trial spec. Use `pathlib.Path` for paths. On exit, `driver.result` holds the Harbor trial result when available. Each reset creates a unique private directory under `output` for Harbor logs and native events. `driver.runtimes` records the agent environment and any separate verifier with their declared resources, running main container image IDs and container cleanup results. Harbor Docker does not enforce the declared storage limit. Account for disk capacity on the worker.
 
 The adapter uses Node 24 or 26 from the image when available and Harbor's Node installation path otherwise. It stages the checked package and trainer replies outside the task workspace under the effective agent UID. The loopback endpoint only speaks Responses. Provider selection and credentials belong to the host policy. User-supplied tasks may have their own network or installation requirements.
+
+## Inspect native timing
+
+Use `openclaw_gym.timing.read_events(path)` on the private `events.jsonl` from one native session. Its `summary(env.turns)` compares the ordered response IDs against the trainer exchange and reports missing, malformed and duplicate tool evidence. The parser uses runtime events for tool clocks and transcript messages for response IDs.
+
+Each tool preserves its own start and return. A background exec also records the first matching terminal process poll with an exit code or signal in the same trace, session and run. A missing or ambiguous match leaves `settled_at` unknown. The poll bounds completion from above. Nested intervals can overlap, so adding them would overstate elapsed time. A grade alone establishes neither complete timing nor usage coverage.

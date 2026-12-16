@@ -1,0 +1,210 @@
+"""Join native runtime clocks without copying tool arguments or results."""
+
+import hashlib
+import json
+from collections import Counter, defaultdict
+from datetime import datetime
+from pathlib import Path
+from typing import Any, NamedTuple
+
+from pydantic import AwareDatetime, NonNegativeInt
+
+from openclaw_gym.accounting import Turn
+from openclaw_gym.manifest import Digest, Record
+
+type Scope = tuple[str, str, str]  # trace, session, run
+type Key = tuple[Scope, str, str]  # scope, tool call ID, name
+type Process = tuple[Scope, str]
+
+
+class _Result(NamedTuple):
+    at: datetime | None = None
+    success: bool | None = None
+    status: str | None = None
+    handle: str | None = None
+    code: int | None = None
+    signal: str | None = None
+
+
+class Tool(Record):
+    scope: Scope
+    call_id: str
+    name: str
+    started_at: AwareDatetime
+    returned_at: AwareDatetime | None
+    success: bool | None = None
+    background: bool = False
+    final_poll_id: str | None = None
+    settled_at: AwareDatetime | None = None
+    exit_code: int | None = None
+    exit_signal: str | None = None
+
+    def milliseconds(self, end: datetime | None) -> float | None:
+        return None if end is None else (end - self.started_at).total_seconds() * 1000
+
+
+class Evidence(Record):
+    digest: Digest
+    malformed: NonNegativeInt
+    duplicates: NonNegativeInt
+    unmatched_results: NonNegativeInt
+    response_ids: tuple[str | None, ...]
+    tools: tuple[Tool, ...]
+
+    def summary(self, turns: list[Turn]) -> dict[str, Any]:
+        ids = [(turn.response or {}).get("id") for turn in turns]
+        return {
+            "events_digest": self.digest,
+            "malformed_events": self.malformed,
+            "duplicate_tools": self.duplicates,
+            "unmatched_results": self.unmatched_results,
+            "assistant_messages": len(self.response_ids),
+            "response_ids_match": bool(ids)
+            and all(isinstance(i, str) and i for i in ids)
+            and len(set(ids)) == len(ids)
+            and tuple(ids) == self.response_ids,
+            "calls": len(self.tools),
+            "missing_results": sum(t.returned_at is None for t in self.tools),
+            "background": sum(t.background for t in self.tools),
+            "pending_processes": sum(
+                t.background and t.settled_at is None for t in self.tools
+            ),
+        }
+
+
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def _field(obj: dict[str, Any], name: str) -> str:
+    value = _text(obj[name])
+    if value is None:
+        raise ValueError("missing event identity")
+    return value
+
+
+def _object(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise TypeError("expected event object")
+    return value
+
+
+def read_events(path: Path) -> Evidence:
+    """Read one exported session. Events can arrive out of order."""
+    digest = hashlib.sha256()
+    malformed = duplicates = 0
+    responses: list[str | None] = []
+    calls: dict[Key, tuple[datetime, str | None]] = {}
+    results: dict[Key, _Result] = {}
+    with path.open("rb") as file:
+        for raw in file:
+            digest.update(raw)
+            try:
+                event = _object(json.loads(raw))
+                kind, source = event["type"], event["source"]
+                if kind == "assistant.message" and source == "transcript":
+                    message = _object(_object(event["data"])["message"])
+                    responses.append(_text(message.get("responseId")))
+                if source != "runtime" or kind not in ("tool.call", "tool.result"):
+                    continue
+                data = _object(event["data"])
+                scope = (
+                    _field(event, "traceId"),
+                    _field(event, "sessionId"),
+                    _field(event, "runId"),
+                )
+                key = (scope, _field(data, "toolCallId"), _field(data, "name"))
+                at = datetime.fromisoformat(_field(event, "ts"))
+                if at.tzinfo is None:
+                    raise ValueError("timestamp without a timezone")
+                if kind == "tool.call":
+                    if key in calls:
+                        duplicates += 1
+                        continue
+                    args = _object(data.get("args", {}))
+                    poll = (
+                        _text(args.get("sessionId"))
+                        if key[2] == "process" and args.get("action") == "poll"
+                        else None
+                    )
+                    calls[key] = at, poll
+                else:
+                    if key in results:
+                        duplicates += 1
+                        continue
+                    success = data.get("success")
+                    details = _object(
+                        _object(data.get("result", {})).get("details", {})
+                    )
+                    code = details.get("exitCode")
+                    results[key] = _Result(
+                        at,
+                        success if isinstance(success, bool) else None,
+                        _text(details.get("status")),
+                        _text(details.get("sessionId")),
+                        code if type(code) is int else None,
+                        _text(details.get("exitSignal")),
+                    )
+            except (ValueError, KeyError, TypeError):
+                malformed += 1
+
+    tools: list[Tool] = []
+    launches: dict[int, Process] = {}
+    polls: dict[Process, list[Tool]] = defaultdict(list)
+    for key, (start, poll) in calls.items():
+        scope, call_id, name = key
+        result = results.pop(key, _Result())
+        if result.at is not None and result.at < start:
+            malformed += 1
+            result = _Result()
+        end, success, status, handle, code, signal = result
+        background = name == "exec" and status == "running"
+        tool = Tool(
+            scope=scope,
+            call_id=call_id,
+            name=name,
+            started_at=start,
+            returned_at=end,
+            success=success,
+            background=background,
+            settled_at=None if background else end,
+            exit_code=code,
+            exit_signal=signal,
+        )
+        if background and handle:
+            launches[len(tools)] = (scope, handle)
+        if (
+            poll
+            and poll == handle
+            and status in {"completed", "failed"}
+            and (code is not None or signal)
+        ):
+            polls[(scope, poll)].append(tool)
+        tools.append(tool)
+
+    counts = Counter(launches.values())
+    for index, process in launches.items():
+        job = tools[index]
+        if counts[process] != 1 or job.returned_at is None:
+            continue
+        # Keep the launch clock intact. A poll bounds completion from above.
+        matches = [p for p in polls[process] if p.started_at >= job.returned_at]
+        if matches:
+            final = min(matches, key=lambda p: p.returned_at or p.started_at)
+            tools[index] = job.model_copy(
+                update={
+                    "settled_at": final.returned_at,
+                    "final_poll_id": final.call_id,
+                    "exit_code": final.exit_code,
+                    "exit_signal": final.exit_signal,
+                }
+            )
+
+    return Evidence(
+        digest="sha256:" + digest.hexdigest(),
+        malformed=malformed,
+        duplicates=duplicates,
+        unmatched_results=len(results),
+        response_ids=tuple(responses),
+        tools=tuple(tools),
+    )
