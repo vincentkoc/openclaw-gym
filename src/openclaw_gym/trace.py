@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Literal, Self
 from uuid import UUID
 
-from pydantic import AwareDatetime, NonNegativeInt, model_validator
+from pydantic import AwareDatetime, Field, NonNegativeInt, model_validator
 
 from openclaw_gym.accounting import Turn, accounting, response_charge
 from openclaw_gym.episode import (
@@ -33,8 +33,10 @@ def _create(path: Path):
 class Environment(Record):
     project: Name
     resources: Resources
+    container_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     image_id: Digest | None
     containers_removed: bool | None
+    project_removed: bool | None = None
 
 
 class Trace(Record):
@@ -175,7 +177,11 @@ class Trace(Record):
             "elapsed_ms": self.elapsed_ms,
             "phase_ms": self.phase_ms,
             "environments": [
-                {"image_id": e.image_id, "containers_removed": e.containers_removed}
+                {
+                    "image_id": e.image_id,
+                    "containers_removed": e.containers_removed,
+                    "project_removed": e.project_removed,
+                }
                 for e in self.environments
             ],
             "native": self.native.summary(self.turns) if self.native else None,

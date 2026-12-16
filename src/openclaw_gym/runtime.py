@@ -10,6 +10,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from harbor.environments.base import ExecResult
 from harbor.environments.docker.docker import DockerEnvironment
 from harbor.models.task.artifacts import with_convention_entry
 from harbor.trial.artifact_handler import artifact_host_path
@@ -22,8 +23,10 @@ from openclaw_gym.manifest import Manifest, Resources
 class Runtime:
     project: str
     resources: Resources
+    container_id: str | None = None
     image_id: str | None = None
     containers_removed: bool | None = None
+    project_removed: bool | None = None
     stopped: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
 
 
@@ -77,6 +80,23 @@ def _directory_modes(source: Path, staged: Path) -> list[tuple[Path, int]]:
 class ObservedDocker(DockerEnvironment):
     record: Runtime | None = None
 
+    @staticmethod
+    async def _collect_buffered_output(
+        process: asyncio.subprocess.Process,
+        *,
+        timeout_sec: int | None,
+        stdin_data: bytes | None = None,
+    ) -> ExecResult:
+        # Harbor 0.27 reaps streamed commands on cancellation, but its buffered
+        # path can otherwise leave compose up running past project teardown.
+        try:
+            return await DockerEnvironment._collect_buffered_output(
+                process, timeout_sec=timeout_sec, stdin_data=stdin_data
+            )
+        except asyncio.CancelledError:
+            await DockerEnvironment._terminate_process(process)
+            raise
+
     async def _observe(self, *args: str) -> str:
         process = await asyncio.create_subprocess_exec(
             *self._engine_cmd(*args),
@@ -104,12 +124,26 @@ class ObservedDocker(DockerEnvironment):
         ]
         if len(ids) != 1:
             raise RuntimeError("expected one Harbor main container")
-        image = await self._observe(
-            "container", "inspect", "--format", "{{.Image}}", ids[0]
+        identity = await self._observe(
+            "container",
+            "inspect",
+            "--format",
+            "{{.Id}} {{.Image}} {{.State.Running}} "
+            '{{index .Config.Labels "com.docker.compose.project"}} '
+            '{{index .Config.Labels "com.docker.compose.service"}}',
+            ids[0],
         )
-        if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
-            raise RuntimeError("missing runtime image ID")
-        self.record.image_id = image
+        fields = identity.split()
+        if (
+            fields[2:] != ["true", self.session_id, "main"]
+            or not re.fullmatch(r"[0-9a-f]{64}", fields[0])
+            or not fields[0].startswith(ids[0])
+            or not re.fullmatch(r"sha256:[0-9a-f]{64}", fields[1])
+        ):
+            raise RuntimeError(
+                "expected a running main container in this Harbor project"
+            )
+        self.record.container_id, self.record.image_id = fields[:2]
 
     async def upload_dir(self, source_dir: Path | str, target_dir: str) -> None:
         original = _scope.get().sources.get(target_dir)
@@ -135,20 +169,28 @@ class ObservedDocker(DockerEnvironment):
             for directory, _ in modes:
                 directory.chmod(0o700, follow_symlinks=False)
 
+    async def _verify_cleanup(self, record: Runtime) -> None:
+        # Harbor may log a compose-down failure without raising. Never infer
+        # ownership from a container name or clean an unrelated resource.
+        label = f"label=com.docker.compose.project={record.project}"
+        record.containers_removed = not await self._observe(
+            "container", "ls", "-aq", "--filter", label
+        )
+        networks = await self._observe("network", "ls", "-q", "--filter", label)
+        volumes = await self._observe("volume", "ls", "-q", "--filter", label)
+        record.project_removed = (
+            record.containers_removed and not networks and not volumes
+        )
+        if not record.project_removed:
+            raise RuntimeError("resources remain in this Harbor project")
+
     async def stop(self, delete: bool) -> None:
         try:
             await super().stop(delete)
-            if self.record is not None and delete:
-                # Harbor 0.27 logs compose-down failures without raising.
-                remaining = await self._observe(
-                    "ps",
-                    "-aq",
-                    "--filter",
-                    f"label=com.docker.compose.project={self.session_id}",
-                )
-                self.record.containers_removed = not remaining
-                if remaining:
-                    raise RuntimeError("Harbor project still has containers")
         finally:
             if self.record is not None:
-                self.record.stopped.set()
+                try:
+                    if delete:
+                        await self._verify_cleanup(self.record)
+                finally:
+                    self.record.stopped.set()
