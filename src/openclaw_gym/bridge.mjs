@@ -268,9 +268,20 @@ if (incremental) {
 }
 try {
   const config = job.config;
-  config.models.providers.openai.baseUrl = `http://127.0.0.1:${server.address().port}/v1`;
+  const openai = config.models.providers.openai;
+  openai.baseUrl = `http://127.0.0.1:${server.address().port}/v1`;
   let exporter;
   if (job.evaluation) {
+    // Native skill eligibility checks the child environment separately from
+    // provider JSON. Keep both on the same credential-free loopback route.
+    for (const name of Object.keys(env)) {
+      if (name.startsWith("OPENAI_") || name.startsWith("OPENCLAW_GYM_TOKEN_"))
+        delete env[name];
+    }
+    const marker = "local-gym";
+    openai.apiKey = marker;
+    env.OPENAI_API_KEY = marker;
+    env.OPENAI_BASE_URL = openai.baseUrl;
     exporter = await familyExporter(job.evaluation.exporter);
     if (config.agents.defaults.skipBootstrap)
       job.setup.push("--skip-bootstrap");

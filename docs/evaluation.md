@@ -62,6 +62,8 @@ openclaw-gym replay "$RUN/0001.json"
 
 The gateway still owns the separate 4,000,000 input and 32,768 output limits and dollar caps. Keep attempts serial with no retries. Check npm against `11.19.1`, the effective workspace access, actual tool schemas, prompt identity and `fast_served`. The adapter runs `setup --baseline --workspace .` and only adds `--skip-bootstrap` and `skipBootstrap` on a read-only workspace root. Harbor's `disable_web_search` adds `group:web` to the deny list. The provider model entry keeps its native ID and name. The request cap does not set `contextWindow` or `maxTokens`.
 
+Both frozen transports set `OPENAI_API_KEY=local-gym` for setup, the agent and the family exporter. OpenClaw checks the environment when selecting skills such as `openai-whisper-api` for the system prompt. The marker lets OpenClaw make that decision without a provider credential. The bridge discards inherited `OPENAI_*` and `OPENCLAW_GYM_TOKEN_*` variables from the child environment and sets `OPENAI_BASE_URL` to the same loopback `/v1` URL as the provider config. The bridge serves Responses only. Training and plans without this profile keep their existing environment behavior.
+
 The pinned exporter writes the family trajectory and receipt under Harbor's `agent/atif/` and retained bundles under `agent/atif-source/`. The gym checks the receipt and uses the root session's events for timing. Inspect child sessions in the family artifacts. A partial or unavailable export leaves the grade intact and cannot establish parity. There is no fallback to the bundled exporter.
 
 ## Run the native evaluation fixture

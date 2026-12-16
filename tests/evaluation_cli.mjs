@@ -14,14 +14,41 @@ const option = (key) => args[args.indexOf(key) + 1];
 const configPath = process.env.OPENCLAW_CONFIG_PATH;
 const hash = (data) => createHash("sha256").update(data).digest("hex");
 const session = option("--session-key");
+const config =
+  command === "setup" ? null : JSON.parse(readFileSync(configPath));
+const provider = config?.models.providers.openai;
+
+if (session === "agent:main:gym") {
+  assert.ok(command === "agent" || command === "sessions");
+  assert.equal(process.env.OPENAI_API_KEY, undefined);
+  assert.equal(process.env.OPENAI_BASE_URL, undefined);
+  assert.equal(provider.apiKey, "local-gym");
+  assert.match(provider.baseUrl, /^http:\/\/127\.0\.0\.1:\d+\/v1$/);
+  console.log(command);
+  process.exit(0);
+}
+
+assert.ok(process.env.OPENAI_API_KEY === "local-gym", "missing local marker");
+assert.match(
+  process.env.OPENAI_BASE_URL ?? "",
+  /^http:\/\/127\.0\.0\.1:\d+\/v1$/,
+);
+assert.ok(
+  !Object.keys(process.env).some((name) =>
+    name.startsWith("OPENCLAW_GYM_TOKEN_"),
+  ),
+);
+assert.equal(process.env.OPENAI_API_KEYS, undefined);
+if (command !== "setup") {
+  assert.equal(provider.apiKey, "local-gym");
+  assert.equal(provider.baseUrl, process.env.OPENAI_BASE_URL);
+}
 
 if (command === "setup") {
   assert.deepEqual(args.slice(0, 3), ["--baseline", "--workspace", "."]);
   writeFileSync(configPath, "{}");
-  console.log(JSON.stringify(args));
+  console.log(JSON.stringify({ args, baseUrl: process.env.OPENAI_BASE_URL }));
 } else if (command === "agent") {
-  const config = JSON.parse(readFileSync(configPath));
-  const provider = config.models.providers.openai;
   assert.deepEqual(config.tools.deny, ["message", "group:web"]);
   assert.deepEqual(provider.models, [{ id: "test-model", name: "test-model" }]);
   assert.equal(option("--model"), "openai/test-model");
@@ -30,7 +57,7 @@ if (command === "setup") {
   assert.equal(option("--thinking"), "medium");
   const turns = Number(process.env.TEST_STREAM_TURNS || 0);
   for (let id = 1; id <= (turns || 1); id++) {
-    const response = await fetch(provider.baseUrl + "/responses", {
+    const response = await fetch(process.env.OPENAI_BASE_URL + "/responses", {
       method: "POST",
       body: JSON.stringify({
         model: "test-model",
