@@ -1,9 +1,9 @@
 """Opt-in local HTTP policy with a synthetic Harbor task and separate verifier."""
 
+import argparse
 import json
 import shutil
 import subprocess
-import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -40,8 +40,9 @@ class Trainer(BaseHTTPRequestHandler):
         self.wfile.write(reply)
 
 
-def smoke(package: Path, root: Path):
+def smoke(package: Path, root: Path, node_version: str | None = None):
     data = json.loads(Path("examples/practice.json").read_text())
+    data["node_version"] = node_version
     data["artifact_transfer"] = "safe-directory-modes-v1"
     data["model"].update(provider="local", resolved=None)
     task = data["trials"][0]["task"]
@@ -102,10 +103,25 @@ def smoke(package: Path, root: Path):
     assert trace.summary()["accounting"]["held_requests"] == 0
     assert trace.agent_metadata and trace.agent_metadata["uid"] == 1000
     assert not trace.agent_metadata["workspace_writable"]
+    runtime = trace.agent_metadata["runtime"]
+    assert runtime["npm"] and runtime["node"]
+    if node_version:
+        assert runtime["node"] == node_version
+    trial = root / "run" / trace.attempt
+    harbor = json.loads((trial / "harbor" / trace.attempt / "result.json").read_bytes())
+    context = harbor["agent_result"]
+    assert context["n_input_tokens"] == 300
+    assert context["n_cache_tokens"] == 0
+    assert context["n_output_tokens"] == 60
+    assert context["cost_usd"] is None
     assert not list((root / "run").rglob(".verifier-artifacts-*"))
     assert trace.outcome.status == "graded" and trace.outcome.rewards == {"reward": 1.0}
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("package", type=Path)
+    parser.add_argument("--node-version")
+    args = parser.parse_args()
     with TemporaryDirectory() as directory:
-        smoke(Path(sys.argv[1]), Path(directory))
+        smoke(args.package, Path(directory), args.node_version)

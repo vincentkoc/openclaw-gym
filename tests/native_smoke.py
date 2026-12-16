@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import signal
+import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -68,4 +69,10 @@ async def smoke(package_root: Path, root: Path, plan: Manifest) -> None:
 if __name__ == "__main__":
     with TemporaryDirectory() as directory:
         plan = Manifest.model_validate_json(Path("examples/practice.json").read_bytes())
-        asyncio.run(smoke(Path(sys.argv[1]).resolve(), Path(directory).resolve(), plan))
+        version = subprocess.check_output(
+            ["node", "-p", "process.versions.node"], text=True
+        ).strip()
+        pinned = Manifest.model_validate(dict(plan.model_dump(), node_version=version))
+        asyncio.run(
+            smoke(Path(sys.argv[1]).resolve(), Path(directory).resolve(), pinned)
+        )

@@ -90,7 +90,11 @@ The controls run serially. The first policy writes the correct answer. The secon
 
 For the Python API, pass `HarborDriver(plan, spec, package, output, tasks_dir=None)` from `openclaw_gym.harbor` to `Episode` with the same plan and trial spec. Use `pathlib.Path` for paths. On exit, `driver.result` holds the Harbor trial result when available. Each reset creates a unique private directory under `output` for Harbor logs and native events. `driver.runtimes` records the agent environment and any separate verifier with their declared resources, running main container IDs, image IDs and cleanup results. After Harbor stops an environment the gym queries containers, networks and volumes with its exact Compose project label. Only an empty result from all three sets `project_removed` to true. Incomplete, failed or unavailable inspection stops the CLI before the next trial. Harbor Docker does not enforce the declared storage limit. Account for disk capacity on the worker.
 
-The adapter uses Node 24 or 26 from the image when available and Harbor's Node installation path otherwise. It stages the checked package and trainer replies outside the task workspace under the effective agent UID. The loopback endpoint only speaks Responses. Provider selection and credentials belong to the host policy. User-supplied tasks may have their own network or installation requirements.
+The adapter uses Node 24 or 26 from the image when available. Set the optional top-level manifest field `node_version` to an exact version such as `24.22.3` for matched evaluations. An absent or mismatched image runtime uses Harbor's nvm installer, which needs network access and a writable agent home. Setup checks the selected Node and npm versions. The bridge checks the Node pin again before starting OpenClaw. Both observed versions are recorded in the private agent metadata.
+
+The adapter stages the checked package and trainer replies outside the task workspace under the effective agent UID. The loopback endpoint only speaks Responses. Provider selection and credentials belong to the host policy. User-supplied tasks may have their own network or installation requirements.
+
+When the native exchange completes, Harbor's `agent_result` includes `n_input_tokens` (including cached input), `n_cache_tokens` and `n_output_tokens` for each dimension with complete coverage. The adapter leaves `cost_usd` unset. The gym trace keeps the per-decision counts and separate price estimates.
 
 ### Interrupt a stalled policy
 

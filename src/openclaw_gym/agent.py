@@ -7,16 +7,20 @@ import shlex
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from harbor.agents.installed.openclaw import OpenClaw
-from harbor.environments.base import BaseEnvironment
+from harbor.agents.installed.openclaw import OpenClaw, _nvm24
+from harbor.environments.base import BaseEnvironment, ExecResult
 from harbor.models.agent.context import AgentContext
 
+from openclaw_gym.accounting import Usage, observed_totals
 from openclaw_gym.episode import Decide
-from openclaw_gym.manifest import Manifest
+from openclaw_gym.manifest import NODE_VERSION, Manifest
 from openclaw_gym.policy import BRIDGE, EVENTS, as_stream, launch
 
 ROOT = "/installed-agent/gym"
 TARBALL = "/installed-agent/openclaw.tgz"
+NVM_INSTALL = (
+    'export NVM_DIR="${NVM_DIR:-$HOME/.nvm}" && . "$NVM_DIR/nvm.sh" && nvm install 24'
+)
 
 
 class PolicyAgent(OpenClaw):
@@ -24,6 +28,26 @@ class PolicyAgent(OpenClaw):
     package: Path
     decide: Decide
     private: Path
+
+    async def exec_as_agent(
+        self,
+        environment: BaseEnvironment,
+        command: str,
+        env: dict[str, str] | None = None,
+        cwd: str | None = None,
+        timeout_sec: int | None = None,
+    ) -> ExecResult:
+        # Only replace the two outer forms used by Harbor 0.27's installer.
+        pin = self.plan.node_version
+        if pin and command == NVM_INSTALL:
+            command = NVM_INSTALL.removesuffix("24") + pin
+        elif pin and command.startswith(_nvm24("")):
+            command = f". ~/.nvm/nvm.sh && nvm use {pin} && " + command.removeprefix(
+                _nvm24("")
+            )
+        return await super().exec_as_agent(
+            environment, command, env=env, cwd=cwd, timeout_sec=timeout_sec
+        )
 
     async def _upload(self, env: BaseEnvironment, src: Path, dest: str) -> None:
         # An unset agent user inherits the image USER. Harbor copies as root.
@@ -57,7 +81,13 @@ class PolicyAgent(OpenClaw):
         node = await environment.exec(
             "node -p 'process.versions.node' && command -v npm"
         )
-        if node.return_code == 0 and re.match(r"^(24|26)\.", node.stdout or ""):
+        pin = self.plan.node_version
+        installed = (node.stdout or "").partition("\n")[0].strip()
+        if (
+            node.return_code == 0
+            and re.fullmatch(NODE_VERSION, installed)
+            and (not pin or pin == installed)
+        ):
             self.node_prefix = ""
             self.package_root = f"{ROOT}/node_modules/openclaw"
             await self.exec_as_agent(
@@ -65,14 +95,27 @@ class PolicyAgent(OpenClaw):
                 f"npm install --prefix {ROOT} --ignore-scripts --no-audit --no-fund {TARBALL}",
             )
         else:
-            # For task images without Node, keep Harbor's native nvm installer.
-            self.node_prefix = ". ~/.nvm/nvm.sh && nvm use --silent 24 && "
+            # Keep Harbor's native nvm installer when the image lacks the requested Node.
+            self.node_prefix = f". ~/.nvm/nvm.sh && nvm use --silent {pin or '24'} && "
             self.package_root = '"$(npm root -g)/openclaw"'
             self._version = f"file:{TARBALL}"
             try:
                 await super().install(environment)
             finally:
                 self._version = self.plan.openclaw.version
+        probe = await self.exec_as_agent(
+            environment,
+            f"{self.node_prefix}node -p 'process.versions.node' && npm --version",
+        )
+        versions = (probe.stdout or "").splitlines()
+        if (
+            len(versions) != 2
+            or not versions[1]
+            or not re.fullmatch(NODE_VERSION, versions[0])
+            or (pin and versions[0] != pin)
+        ):
+            raise RuntimeError("Could not verify requested Node/npm runtime")
+        self.node, self.npm = versions
         await self._upload(environment, BRIDGE, f"{ROOT}/bridge.mjs")
 
     async def run(
@@ -83,18 +126,22 @@ class PolicyAgent(OpenClaw):
             self.render_instruction(instruction),
             self._build_full_openclaw_config(),
         )
-        requests = 0
+        usage: list[Usage] = []
+        context.metadata = {
+            "runtime": {"node": self.node, "npm": self.npm},
+            "uid": int(self.owner.split(":")[0]),
+            "workspace_writable": self.workspace_writable,
+        }
         with TemporaryDirectory() as tmp:
             transfer = Path(tmp) / "transfer"
             await asyncio.to_thread(transfer.write_text, json.dumps(job))
             await self._upload(environment, transfer, f"{ROOT}/job.json")
 
             async def respond(line: str, stream: str) -> None:
-                nonlocal requests
                 match = re.fullmatch(r"gym-request (\d+)\s*", line)
                 if not match:
                     return
-                requests += 1
+                requests = len(usage) + 1
                 if int(match[1]) != requests:
                     raise RuntimeError("out-of-order policy request")
                 await environment.download_file(
@@ -106,6 +153,7 @@ class PolicyAgent(OpenClaw):
                 await self._upload(
                     environment, transfer, f"{ROOT}/reply-{requests}.sse"
                 )
+                usage.append(Usage.observed(action))
 
             # Harbor applies max_timeout_sec only to tasks with an agent deadline.
             async with asyncio.timeout(self.plan.limits.agent_sec):
@@ -120,13 +168,13 @@ class PolicyAgent(OpenClaw):
         runtime = json.loads(
             await asyncio.to_thread((self.private / "runtime.json").read_bytes)
         )
-        context.metadata = {
-            "runtime": runtime,
-            "uid": int(self.owner.split(":")[0]),
-            "workspace_writable": self.workspace_writable,
-        }
-        if runtime["requests"] != requests or not requests or not runtime["agentOk"]:
+        context.metadata["runtime"].update(runtime)
+        if runtime["requests"] != len(usage) or not usage or not runtime["agentOk"]:
             raise RuntimeError("incomplete OpenClaw decision exchange")
+        _, totals = observed_totals(usage)
+        context.n_input_tokens = totals["input"]
+        context.n_cache_tokens = totals["cached"]
+        context.n_output_tokens = totals["output"]
         await environment.download_file(
             f"{ROOT}/openclaw.txt", self.private / "openclaw.json"
         )

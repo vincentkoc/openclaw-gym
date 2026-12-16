@@ -14,6 +14,7 @@ from harbor.publisher.packager import Packager
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
 
 PRACTICE = Path(__file__).with_name("practice")
+NODE_VERSION = r"^(24|26)\.[0-9]+\.[0-9]+$"
 Name = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$")]
 ModelId = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,255}$")]
 Digest = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
@@ -158,6 +159,11 @@ class Manifest(Record):
         default=None, exclude_if=lambda value: value is None
     )
     openclaw: Package
+    node_version: str | None = Field(
+        default=None,
+        pattern=NODE_VERSION,
+        exclude_if=lambda value: value is None,
+    )
     model: Model
     limits: Limits
     usd_per_million: Prices | None
