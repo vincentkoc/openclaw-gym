@@ -1,7 +1,6 @@
 """Private episode snapshots and deterministic, offline transition replay."""
 
 import json
-import os
 from collections.abc import Iterator
 from copy import deepcopy
 from itertools import chain
@@ -11,6 +10,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, Field, NonNegativeInt, model_validator
 
+from openclaw_gym._records import JsonRecord, Record, create_private
 from openclaw_gym.accounting import Turn, accounting, response_charge
 from openclaw_gym.episode import (
     Episode,
@@ -19,16 +19,8 @@ from openclaw_gym.episode import (
     prepare_request,
 )
 from openclaw_gym.gateway import stream_receipt
-from openclaw_gym.manifest import Digest, Manifest, Name, Record, Resources, TrialSpec
+from openclaw_gym.manifest import Digest, Manifest, Name, Resources, TrialSpec
 from openclaw_gym.timing import Evidence, ExportStatus, family_events, read_events
-
-
-def _create(path: Path):
-    return os.fdopen(
-        os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600),
-        "w",
-        encoding="utf-8",
-    )
 
 
 class Environment(Record):
@@ -40,7 +32,7 @@ class Environment(Record):
     project_removed: bool | None = None
 
 
-class Trace(Record):
+class Trace(JsonRecord):
     schema_version: Literal["openclaw-gym/trace-v1"]
     manifest: Manifest
     manifest_digest: Digest
@@ -65,10 +57,7 @@ class Trace(Record):
 
     @property
     def spec(self) -> TrialSpec:
-        for spec in self.manifest.trials:
-            if spec.id == self.trial_id:
-                return spec
-        raise ValueError("trial ID missing from the manifest")
+        return self.manifest.trial(self.trial_id)
 
     @model_validator(mode="after")
     def check_trace(self) -> Self:
@@ -178,22 +167,19 @@ class Trace(Record):
             outcome=env.outcome,
         )
 
-    @classmethod
-    def load(cls, path: Path) -> Self:
-        return cls.model_validate_json(path.read_bytes())
-
-    def save(self, path: Path) -> None:
-        with _create(path) as file:
-            file.write(self.model_dump_json() + "\n")
+    @property
+    def final(self) -> Frame:
+        """Return the final reward and flags without replaying private observations."""
+        return self.outcome.frame(self.spec.task.reward_key)
 
     def replay(self) -> Iterator[Frame]:
         for turn in self.turns:
             yield Frame(deepcopy(turn.request), 0.0, False, False, None)
-        yield self.outcome.frame(self.spec.task.reward_key)
+        yield self.final
 
     def summary(self) -> dict[str, Any]:
         """Only allowlisted identifiers, measurements and status reach stdout."""
-        end = self.outcome.frame(self.spec.task.reward_key)
+        end = self.final
         summary = {
             "manifest": self.manifest_digest,
             "trial": self.trial_id,
@@ -231,7 +217,7 @@ class Trace(Record):
         if self.manifest.split != "train":
             raise ValueError("evaluation episodes cannot be exported for training")
         spec = self.spec
-        end = self.outcome.frame(spec.task.reward_key)
+        end = self.final
         for i, turn in enumerate(self.turns):
             if turn.response is None or turn.answered_ms is None:
                 break
@@ -270,13 +256,13 @@ class Trace(Record):
                 }
             yield row
 
-    def export(self, path: Path) -> int:
+    def export(self, path: str | Path) -> int:
         rows = self.transitions()
         first = next(rows, None)
         if first is None:
             raise ValueError("episode has no submitted responses")
         count = 0
-        with _create(path) as file:
+        with create_private(path) as file:
             for row in chain((first,), rows):
                 file.write(json.dumps(row, allow_nan=False) + "\n")
                 count += 1

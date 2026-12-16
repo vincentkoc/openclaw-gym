@@ -62,6 +62,8 @@ def test_private_roundtrip_offline_replay_and_export(tmp_path):
     initial, step, end = loaded.replay()
     assert initial.observation == REQUEST
     assert step.observation and len(step.observation["input"][0]) == 1_400_000
+    assert not initial.done and not step.done
+    assert loaded.final == end and end.done
     assert end.reward == 0 and end.terminated and not end.truncated
     assert end.info and end.info.rewards == {"reward": 0, "aux": 2}
     step.observation.clear()

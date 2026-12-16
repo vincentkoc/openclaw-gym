@@ -12,8 +12,9 @@ from harbor.models.trajectories import Trajectory
 from harbor.utils.path_safety import validate_output_path
 from pydantic import AwareDatetime, NonNegativeInt
 
+from openclaw_gym._records import Record
 from openclaw_gym.accounting import Turn
-from openclaw_gym.manifest import REFERENCE_EXPORTER, Digest, Record
+from openclaw_gym.manifest import REFERENCE_EXPORTER, Digest
 
 type Scope = tuple[str, str, str]  # trace, session, run
 type Key = tuple[Scope, str, str]  # scope, tool call ID, name

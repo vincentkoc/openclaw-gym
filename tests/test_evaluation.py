@@ -642,3 +642,22 @@ def test_node_setup_and_pinned_family_export(tmp_path, monkeypatch, status):
         path.write_bytes(original + b" ")
         assert family_events(logs, {"runtime": runtime}) == ("unavailable", None)
         path.write_bytes(original)
+
+
+@pytest.mark.parametrize("mode", [MODE, TASK_NATIVE_MODE])
+@pytest.mark.parametrize("transport", ["buffered-responses-to-sse", "incremental-sse"])
+def test_profile_builder_matches_the_independent_fixture(mode, transport):
+    raw = evaluation()
+    raw["evaluation"].update(mode=mode, transport=transport)
+    expected = parse(raw)
+    built = Manifest.terminal_bench(
+        trials=expected.trials,
+        mode=mode,
+        transport=transport,
+        requested="test-model",
+        resolved=None,
+    )
+    assert built.model_dump_json() == expected.model_dump_json()
+    assert built.digest == expected.digest
+    with pytest.raises(ValidationError, match="training only"):
+        built.with_trials(Manifest.practice().trial())

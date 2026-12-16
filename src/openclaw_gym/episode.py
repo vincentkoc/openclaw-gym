@@ -8,8 +8,9 @@ from typing import Any, Literal, NamedTuple, Never, Self
 
 from pydantic import model_validator
 
+from openclaw_gym._records import Record
 from openclaw_gym.accounting import Turn, response_charge
-from openclaw_gym.manifest import Manifest, Record, TrialSpec
+from openclaw_gym.manifest import Manifest, TrialSpec
 
 Payload = dict[str, Any]
 Decide = Callable[[Payload], Awaitable[Payload]]
@@ -53,6 +54,10 @@ class Frame(NamedTuple):
     terminated: bool
     truncated: bool
     info: Outcome | None
+
+    @property
+    def done(self) -> bool:
+        return self.terminated or self.truncated
 
 
 Driver = Callable[[Decide], Awaitable[Outcome]]

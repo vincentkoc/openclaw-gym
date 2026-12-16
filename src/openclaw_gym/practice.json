@@ -1,0 +1,39 @@
+{
+  "schema_version": "openclaw-gym/v1",
+  "split": "train",
+  "harbor": "0.27.0",
+  "openclaw": {
+    "version": "2026.11.5",
+    "commit": "e13cf15ece9bbd969b7362927c315362c90c97ff",
+    "digest": "sha256:a57d1272b7d87bdbf2b0a0e18811dc1ca3ffc5de02229d1f9e2884bd38470794"
+  },
+  "model": {
+    "provider": "fixture",
+    "requested": "fruit-counter-v1",
+    "resolved": "fruit-counter-v1",
+    "thinking": "off",
+    "service_tier": null
+  },
+  "limits": {
+    "agent_sec": 120,
+    "setup_sec": 600,
+    "episode_sec": 1200,
+    "requests": 4,
+    "input_tokens_per_request": 65536,
+    "output_tokens_per_request": 4096,
+    "total_tokens": 278528
+  },
+  "usd_per_million": null,
+  "trials": [
+    {
+      "id": "practice-1",
+      "task": {
+        "source": "bundled",
+        "name": "openclaw-gym/fruit-count",
+        "digest": "sha256:7823c884f69e2af122646ebe8a4c802421d7873a3d5ba9cff51c137d61a49e09",
+        "resources": {"cpus": 2, "memory_mb": 4096, "storage_mb": 10240, "gpus": 0},
+        "reward_key": "reward"
+      }
+    }
+  ]
+}

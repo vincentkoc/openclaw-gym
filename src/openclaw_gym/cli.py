@@ -66,6 +66,11 @@ async def _run(
 
 
 def _dispatch(args: argparse.Namespace) -> int:
+    if args.command == "init":
+        plan = Manifest.practice()
+        plan.save(args.output, indent=2)
+        print(json.dumps({"manifest": plan.digest, "order": [plan.trial().id]}))
+        return 0
     if args.command == "replay":
         trace = Trace.load(args.trace)
         frames = sum(1 for _ in trace.replay())
@@ -88,7 +93,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         print(json.dumps({"transitions": count}))
         return 0
 
-    plan = Manifest.model_validate_json(args.manifest.read_bytes())
+    plan = Manifest.load(args.manifest)
     plan.check_exporter(args.exporter_package, required=args.command == "run")
     plan.check_inputs(args.tasks_dir)
     if args.command == "validate":
@@ -150,6 +155,13 @@ def _dispatch(args: argparse.Namespace) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(prog="openclaw-gym")
     commands = parser.add_subparsers(dest="command", required=True)
+    init = commands.add_parser("init", help="write the bundled practice plan offline")
+    init.add_argument(
+        "--output",
+        type=Path,
+        default=Path("practice.json"),
+        help="new plan file (default: practice.json)",
+    )
     validate = commands.add_parser("validate", help="check a pinned trial plan")
     validate.add_argument(
         "--resolve-tasks",

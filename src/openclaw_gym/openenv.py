@@ -59,7 +59,7 @@ class OpenClawEnvironment(Environment[OpenClawAction, OpenClawObservation, State
             request=frame.observation,
             terminated=frame.terminated,
             truncated=frame.truncated,
-            done=frame.terminated or frame.truncated,
+            done=frame.done,
             reward=frame.reward,
             outcome=frame.info.model_dump() if frame.info else None,
             metadata=metadata,
@@ -129,7 +129,7 @@ def main() -> None:
     parser.add_argument("--tasks-dir", type=Path)
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
-    plan = Manifest.model_validate_json(args.manifest.read_bytes())
+    plan = Manifest.load(args.manifest)
     if plan.split != "train" or len(plan.trials) != 1:
         parser.error("supply a training plan with one trial")
     plan.check_inputs(args.tasks_dir)

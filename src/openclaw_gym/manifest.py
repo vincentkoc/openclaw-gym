@@ -11,7 +11,9 @@ from harbor.models.task.config import EnvironmentConfig
 from harbor.models.task.task import Task
 from harbor.models.task.verifier_mode import resolve_effective_verifier_env_config
 from harbor.publisher.packager import Packager
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
+from pydantic import Field, PositiveInt, model_validator
+
+from openclaw_gym._records import JsonRecord, Record
 
 PRACTICE = Path(__file__).with_name("practice")
 NODE_VERSION = r"^(24|26)\.[0-9]+\.[0-9]+$"
@@ -19,12 +21,6 @@ Name = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$")]
 ModelId = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,255}$")]
 Digest = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
 Rate = Annotated[float, Field(ge=0, allow_inf_nan=False)]
-
-
-class Record(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, strict=True, allow_inf_nan=False
-    )
 
 
 class Package(Record):
@@ -83,6 +79,7 @@ REFERENCE_EXPORTER = Exporter(
 )
 
 
+EvaluationTransport = Literal["buffered-responses-to-sse", "incremental-sse"]
 EvaluationMode = Literal[
     "terminal-bench-2026-12-16", "terminal-bench-task-native-2026-12-16"
 ]
@@ -93,9 +90,7 @@ class Evaluation(Record):
 
     mode: EvaluationMode
     exporter: Exporter = REFERENCE_EXPORTER
-    transport: Literal["buffered-responses-to-sse", "incremental-sse"] = (
-        "buffered-responses-to-sse"
-    )
+    transport: EvaluationTransport = "buffered-responses-to-sse"
     baseline_comparable: Literal[False] = False
 
     @property
@@ -182,6 +177,19 @@ class TaskRef(Record):
     resources: Resources
     reward_key: Name
 
+    @classmethod
+    def from_local(cls, path: str | Path, *, reward_key: str = "reward") -> Self:
+        """Pin the task at TASKS_DIR/ORG/NAME using Harbor's content hash."""
+        task = Task(Path(path))
+        digest, resources, _ = _task_details(task)
+        return cls(
+            name=task.name,
+            source="local",
+            digest=digest,
+            resources=resources,
+            reward_key=reward_key,
+        )
+
     def path(self, tasks_dir: Path | None) -> Path:
         if self.source == "bundled":
             return PRACTICE
@@ -190,15 +198,24 @@ class TaskRef(Record):
         raise ValueError("local task requires --tasks-dir")
 
     def verify(self, task: Task) -> Resources | None:
-        digest, _ = Packager.compute_content_hash(task.task_dir)
-        if task.name != self.name or f"sha256:{digest}" != self.digest:
+        digest, resources, verifier = _task_details(task)
+        if task.name != self.name or digest != self.digest:
             raise ValueError("Harbor task name or digest mismatch")
-        if task.has_steps:
-            raise ValueError("expected a single-instruction Harbor task")
-        if Resources.declared(task.config.environment) != self.resources:
+        if resources != self.resources:
             raise ValueError("Harbor task resource mismatch")
-        verifier = resolve_effective_verifier_env_config(task.config, None)
-        return Resources.declared(verifier) if verifier is not None else None
+        return verifier
+
+
+def _task_details(task: Task) -> tuple[str, Resources, Resources | None]:
+    if task.has_steps:
+        raise ValueError("expected a single-instruction Harbor task")
+    digest, _ = Packager.compute_content_hash(task.task_dir)
+    verifier = resolve_effective_verifier_env_config(task.config, None)
+    return (
+        f"sha256:{digest}",
+        Resources.declared(task.config.environment),
+        Resources.declared(verifier) if verifier is not None else None,
+    )
 
 
 class TrialSpec(Record):
@@ -206,7 +223,7 @@ class TrialSpec(Record):
     task: TaskRef
 
 
-class Manifest(Record):
+class Manifest(JsonRecord):
     schema_version: Literal["openclaw-gym/v1"]
     split: Literal["train", "evaluation"]
     evaluation: Evaluation | None = Field(
@@ -263,6 +280,58 @@ class Manifest(Record):
             ):
                 raise ValueError("practice tasks are training only")
         return self
+
+    @classmethod
+    def practice(cls) -> Self:
+        """Load the bundled training plan, even outside a source checkout."""
+        return cls.load(Path(__file__).with_name("practice.json"))
+
+    @classmethod
+    def terminal_bench(
+        cls,
+        *,
+        trials: tuple[TrialSpec, ...],
+        requested: str,
+        resolved: str | None,
+        mode: EvaluationMode,
+        transport: EvaluationTransport,
+        usd_per_million: Prices | None = None,
+    ) -> Self:
+        """Build an evaluation-only plan with the frozen runtime and policy pins."""
+        return cls(
+            schema_version="openclaw-gym/v1",
+            split="evaluation",
+            harbor="0.27.0",
+            evaluation=Evaluation(mode=mode, transport=transport),
+            openclaw=REFERENCE_OPENCLAW,
+            node_version="24.22.3",
+            artifact_transfer="safe-directory-modes-v1",
+            model=Model(
+                provider="openai",
+                requested=requested,
+                resolved=resolved,
+                thinking="medium",
+                service_tier="priority",
+            ),
+            limits=REFERENCE_LIMITS,
+            usd_per_million=usd_per_million,
+            trials=trials,
+        )
+
+    def with_trials(self, *trials: TrialSpec) -> Self:
+        """Replace the ordered trials and recheck split, identities and limits."""
+        return self.model_validate({**self.model_dump(), "trials": trials})
+
+    def trial(self, trial_id: str | None = None) -> TrialSpec:
+        """Select a trial by ID. Omit the ID only for a single-trial plan."""
+        if trial_id is None:
+            if len(self.trials) != 1:
+                raise ValueError("supply trial_id for a multi-trial plan")
+            return self.trials[0]
+        for spec in self.trials:
+            if spec.id == trial_id:
+                return spec
+        raise ValueError("trial ID missing from the manifest")
 
     @property
     def incremental(self) -> bool:

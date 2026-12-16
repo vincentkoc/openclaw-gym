@@ -22,6 +22,28 @@ The gym uses one model per manifest. For an interleaved comparison, drive one-tr
 
 ## Frozen Terminal-Bench profile
 
+In Python, build a plan from the approved trials and model ID. Select the resource mode and transport explicitly.
+This example reads a private evaluation manifest. It starts no trial.
+
+```python
+import openclaw_gym as gym
+
+source = gym.Manifest.load("evaluation.json")
+if source.split != "evaluation":
+    raise ValueError("supply an evaluation plan")
+plan = gym.Manifest.terminal_bench(
+    trials=source.trials,
+    requested=source.model.requested,
+    resolved=source.model.resolved,
+    mode="terminal-bench-2026-12-16",
+    transport="incremental-sse",
+    usd_per_million=source.usd_per_million,
+)
+plan.save("frozen.json", indent=2)
+```
+
+The builder supplies the runtime, provider and budget pins below. Check them against the intended comparison.
+
 To stream gateway events, set these top-level fields in a private plan. Training plans reject the profile.
 
 ```json

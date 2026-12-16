@@ -2,6 +2,8 @@
 
 Run reproducible OpenClaw training and evaluation episodes on [Harbor](https://github.com/harbor-framework/harbor) tasks. Python 3.12 or later is required.
 
+Use `from openclaw_gym import Manifest` and `Manifest.practice()` in Python. Use `openclaw-gym init` to write the bundled practice plan in a new directory. Check it with `openclaw-gym validate practice.json` before you start Docker.
+
 ## Run the secretless example
 
 Use Python 3.12+, npm, and Docker with Compose v2 on Linux or macOS. Start in the repository root with a fresh Python environment and a new output path. The fixture needs no model credentials. The first run downloads the base image and installs OpenClaw dependencies inside the task. The practice task uses Harbor's 600-second default for environment startup. The agent has 120 seconds and the verifier has 30 seconds. The whole episode is limited to 1,200 seconds.
