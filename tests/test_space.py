@@ -82,9 +82,9 @@ def test_space_isolates_resets_disconnects_and_a_zero_score(worker):
             ws.send_json({"type": "step", "data": {"operation": "read"}})
             assert ws.receive_json()["data"]["observation"]["result"].count("pear") == 2
             ws.send_json({"type": "step", "data": {"operation": "write", "count": 9}})
-            assert (
-                ws.receive_json()["data"]["observation"]["next_operation"] == "finish"
-            )
+            written = ws.receive_json()["data"]["observation"]
+            assert written["next_operation"] == "finish"
+            assert written["result"] is None
             ws.send_json({"type": "step", "data": {"operation": "finish"}})
             final = ws.receive_json()["data"]
             assert final["done"] and final["reward"] == 0

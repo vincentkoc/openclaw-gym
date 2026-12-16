@@ -109,6 +109,7 @@ def run(image, space):
             )
             written = client.step({"operation": "write", "count": 0})
             assert written.observation["next_operation"] == "finish"
+            assert written.observation["result"] is None
             assert docker("exec", container, "cat", "/app/out/count.txt") == "0"
             frame = client.step({"operation": "finish"})
             assert (

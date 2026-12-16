@@ -37,7 +37,7 @@ Use one WebSocket session per episode. Send these actions to `client.step` after
 | `{"operation": "write", "count": n}` | OpenClaw writes the nonnegative integer `n` and a newline. |
 | `{"operation": "finish"}` | OpenClaw exports the session. The grader checks the exact answer. |
 
-Use `observation["next_operation"]` to choose the next action. See [client.py](client.py) for an example. Use the `/docs` endpoint for the API schema.
+Use `observation["next_operation"]` to choose the next action. Only `read` returns a non-null `result`. See [client.py](client.py) for an example. Use the `/docs` endpoint for the API schema.
 
 The image runs as a non-root user with a read-only workspace root. It accepts one session at a time. Each reset starts a fresh OpenClaw process. Closing a session clears its private files. The server chooses both file paths. It accepts no arbitrary commands, provider requests, task uploads or evaluation plans.
 

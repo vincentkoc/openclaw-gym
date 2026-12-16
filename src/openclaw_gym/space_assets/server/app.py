@@ -72,8 +72,12 @@ class PracticeEnvironment(Environment[PracticeAction, PracticeObservation, State
                 "call_read",
                 "call_write",
             ):
-                self.pending = "write" if last["call_id"] == "call_read" else "finish"
-                result = last["output"]
+                if last["call_id"] == "call_read":
+                    self.pending = "write"
+                    result = last["output"]
+                else:
+                    # The write receipt varies by session. The grader reads the file.
+                    self.pending = "finish"
             else:
                 self.close()
                 raise RuntimeError("expected a practice tool result")
