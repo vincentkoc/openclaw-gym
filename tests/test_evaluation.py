@@ -23,7 +23,7 @@ from openclaw_gym.agent import PolicyAgent
 from openclaw_gym.episode import Episode, Outcome, prepare_request
 from openclaw_gym.harbor import HarborDriver
 from openclaw_gym.manifest import PRACTICE, Manifest, Resources
-from openclaw_gym.policy import BRIDGE, as_stream
+from openclaw_gym.policy import BRIDGE, as_stream, launch
 from openclaw_gym.runtime import ObservedDocker, observe
 from openclaw_gym.timing import family_events
 from openclaw_gym.trace import Trace
@@ -398,11 +398,13 @@ def install_synthetic_clis(tmp_path, job, status):
         (
             exporter,
             "@openclaw/openclaw-atif",
-            job["evaluation"]["exporter"],
+            job.get("evaluation", {}).get("exporter"),
             "benchmark-build.json",
             "openclaw-atif",
         ),
     ):
+        if pin is None:
+            continue
         (path / "dist").mkdir(parents=True)
         metadata = {
             "name": name,
@@ -419,12 +421,7 @@ def install_synthetic_clis(tmp_path, job, status):
     return package
 
 
-@pytest.mark.parametrize("status", ["complete", "partial", "wrong-build"])
-def test_node_setup_and_pinned_family_export(tmp_path, monkeypatch, status):
-    writable = status == "complete"
-    job = staged_job(tmp_path, monkeypatch, writable)
-    logs = tmp_path / "logs"
-    job["logs"] = str(logs)
+def run_node_bridge(tmp_path, job, status, **extra_env):
     # Let developers run the synthetic binaries on their installed Node.
     job["nodeVersion"] = subprocess.check_output(
         ["node", "-p", "process.versions.node"], text=True
@@ -437,28 +434,58 @@ def test_node_setup_and_pinned_family_export(tmp_path, monkeypatch, status):
         path = tmp_path / name
         path.touch(mode=0o600)
         path.write_bytes(data)
-    child = subprocess.run(
+    return subprocess.run(
         ["node", BRIDGE, tmp_path, package],
         cwd=tmp_path,
         env={
             "PATH": os.environ["PATH"],
             "HOME": str(tmp_path),
             "TEST_EXPORT_STATUS": status,
+            **extra_env,
         },
         capture_output=True,
         text=True,
         timeout=20,
         check=False,
     )
+
+
+def test_default_bridge_does_not_add_openai_environment(tmp_path):
+    plan = Manifest.model_validate_json(Path("examples/practice.json").read_bytes())
+    child = run_node_bridge(tmp_path, launch(plan, "fixture", {}), "default")
+    assert child.returncode == 0, child.stderr
+    assert not (tmp_path / "setup.txt").exists()
+    assert (tmp_path / "openclaw.txt").read_text().strip() == "agent"
+    assert (tmp_path / "export.txt").read_text().strip() == "sessions"
+
+
+@pytest.mark.parametrize("status", ["complete", "partial", "wrong-build"])
+def test_node_setup_and_pinned_family_export(tmp_path, monkeypatch, status):
+    writable = status == "complete"
+    job = staged_job(tmp_path, monkeypatch, writable)
+    logs = tmp_path / "logs"
+    job["logs"] = str(logs)
+    env = {}
+    if status == "complete":
+        job["config"]["models"]["providers"]["openai"]["apiKey"] = "config-canary"
+        env.update(
+            OPENAI_API_KEY="host-provider-canary",
+            OPENAI_API_KEYS="host-rotation-canary",
+            OPENAI_BASE_URL="https://example.invalid/v1",
+            OPENCLAW_GYM_TOKEN_1="first-trial-canary",
+            OPENCLAW_GYM_TOKEN_12="later-trial-canary",
+        )
+    child = run_node_bridge(tmp_path, job, status, **env)
     if status == "wrong-build":
         assert child.returncode and "ATIF build mismatch" in child.stderr
         assert not (tmp_path / "setup.txt").exists()
         return
     assert child.returncode == 0, child.stderr
     assert child.stdout.strip() == "gym-request 1"
-    assert (
-        "--skip-bootstrap" in json.loads((tmp_path / "setup.txt").read_text())
-    ) != writable
+    setup = json.loads((tmp_path / "setup.txt").read_text())
+    config = json.loads((tmp_path / "openclaw.json").read_text())
+    assert setup["baseUrl"] == config["models"]["providers"]["openai"]["baseUrl"]
+    assert ("--skip-bootstrap" in setup["args"]) != writable
     runtime = json.loads((tmp_path / "runtime.json").read_bytes())
     assert (
         runtime["family"]["session"] == (tmp_path / "openclaw.txt").read_text().strip()
