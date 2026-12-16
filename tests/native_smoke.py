@@ -21,7 +21,9 @@ async def smoke(package_root: Path, root: Path, plan: Manifest) -> None:
         "Count pear lines in fruit.txt, write the result to out/count.txt.",
         config,
     )
-    (root / "job.json").write_text(json.dumps(job))
+    job_path = root / "job.json"
+    job_path.touch(mode=0o600, exist_ok=False)
+    job_path.write_text(json.dumps(job))
     workspace = root / "workspace"
     workspace.mkdir()
     (workspace / "fruit.txt").write_text("pear\nlime\npear\n")
@@ -46,6 +48,7 @@ async def smoke(package_root: Path, root: Path, plan: Manifest) -> None:
                 request = json.loads((root / f"request-{number}.json").read_bytes())
                 reply = as_stream(practice(request))
                 temp = root / "reply.tmp"
+                temp.touch(mode=0o600, exist_ok=False)
                 temp.write_bytes(reply)
                 temp.rename(root / f"reply-{number}.sse")
             assert await child.wait() == 0
@@ -55,6 +58,11 @@ async def smoke(package_root: Path, root: Path, plan: Manifest) -> None:
             await child.wait()
         workspace.chmod(0o755)
     runtime = json.loads((root / "runtime.json").read_bytes())
+    assert runtime["jobAccess"] == {
+        "uid": os.geteuid(),
+        "gid": os.getegid(),
+        "mode": 0o600,
+    }
     assert runtime["agentOk"] and runtime["exported"] and runtime["requests"] == 3
     assert (workspace / "out/count.txt").read_text() == "2\n"
     envelope = json.loads((root / "openclaw.txt").read_bytes())

@@ -104,6 +104,8 @@ def smoke(package: Path, root: Path, node_version: str | None = None):
     assert trace.agent_metadata and trace.agent_metadata["uid"] == 1000
     assert not trace.agent_metadata["workspace_writable"]
     runtime = trace.agent_metadata["runtime"]
+    assert trace.agent_metadata["gid"] == 1000
+    assert runtime["jobAccess"] == {"uid": 1000, "gid": 1000, "mode": 0o600}
     assert runtime["npm"] and runtime["node"]
     if node_version:
         assert runtime["node"] == node_version

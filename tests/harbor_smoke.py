@@ -80,6 +80,11 @@ def verify(trace: Trace, mode: str) -> None:
     metadata = trace.agent_metadata
     assert metadata and metadata["uid"] != 0 and not metadata["workspace_writable"]
     assert metadata["runtime"]["requests"] == len(trace.turns) == 3
+    assert metadata["runtime"]["jobAccess"] == {
+        "uid": metadata["uid"],
+        "gid": metadata["gid"],
+        "mode": 0o600,
+    }
     assert metadata["runtime"]["exported"]
     evidence = trace.native
     assert evidence is not None

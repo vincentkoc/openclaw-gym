@@ -63,11 +63,12 @@ class PolicyAgent(OpenClaw):
             environment, "id -u && id -g && test -w . && echo writable || echo readonly"
         )
         match = re.fullmatch(
-            r"(\d+)\s+(\d+)\s+(writable|readonly)\s*", identity.stdout or ""
+            r"([0-9]+)\s+([0-9]+)\s+(writable|readonly)\s*", identity.stdout or ""
         )
         if not match:
             raise RuntimeError("cannot resolve effective agent identity")
-        self.owner = f"{match[1]}:{match[2]}"
+        self.uid, self.gid = int(match[1]), int(match[2])
+        self.owner = f"{self.uid}:{self.gid}"
         self.workspace_writable = match[3] == "writable"
         await self.exec_as_root(
             environment, f"mkdir -m 700 {ROOT} && chown {self.owner} {ROOT}"
@@ -129,11 +130,14 @@ class PolicyAgent(OpenClaw):
         usage: list[Usage] = []
         context.metadata = {
             "runtime": {"node": self.node, "npm": self.npm},
-            "uid": int(self.owner.split(":")[0]),
+            "uid": self.uid,
+            "gid": self.gid,
             "workspace_writable": self.workspace_writable,
         }
         with TemporaryDirectory() as tmp:
             transfer = Path(tmp) / "transfer"
+            request_path = Path(tmp) / "request"
+            await asyncio.to_thread(transfer.touch, mode=0o600, exist_ok=False)
             await asyncio.to_thread(transfer.write_text, json.dumps(job))
             await self._upload(environment, transfer, f"{ROOT}/job.json")
 
@@ -145,9 +149,9 @@ class PolicyAgent(OpenClaw):
                 if int(match[1]) != requests:
                     raise RuntimeError("out-of-order policy request")
                 await environment.download_file(
-                    f"{ROOT}/request-{requests}.json", transfer
+                    f"{ROOT}/request-{requests}.json", request_path
                 )
-                request = json.loads(await asyncio.to_thread(transfer.read_bytes))
+                request = json.loads(await asyncio.to_thread(request_path.read_bytes))
                 action = await self.decide(request)
                 await asyncio.to_thread(transfer.write_bytes, as_stream(action))
                 await self._upload(
