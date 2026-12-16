@@ -340,6 +340,7 @@ def test_interruption_holds_the_turn_and_cleans_up_both_peers(
 )
 def test_pipe_requires_one_matching_ack_per_bounded_block(fault):
     import struct
+    from hashlib import sha256
 
     async def exercise():
         reader = asyncio.StreamReader()
@@ -347,19 +348,24 @@ def test_pipe_requires_one_matching_ack_per_bounded_block(fault):
         writes = asyncio.Queue()
         writer.write.side_effect = writes.put_nowait
         settled = []
+        # Protocol unit only. This listener has no Compose project or PID.
+        observed = MagicMock()
 
         async def serve(i, send):
             await send(b"x" * (BLOCK + 1), True)
             settled.append(i)
 
         async with asyncio.timeout(3):
-            exchange_task = asyncio.create_task(exchange(reader, writer, serve))
+            exchange_task = asyncio.create_task(
+                exchange(reader, writer, serve, on_ack=observed)
+            )
             reader.feed_data(b"gym-request 1\n")
             first = await writes.get()
             assert struct.unpack(">III", first[:12]) == (1, 1, BLOCK)
             assert len(first) == 12 + BLOCK
             await asyncio.sleep(0)
             assert writes.empty() and not settled
+            observed.assert_not_called()
             if fault == "overlap":
                 reader.feed_data(b"gym-request 2\n")
             elif fault == "wrong-ack":
@@ -369,6 +375,9 @@ def test_pipe_requires_one_matching_ack_per_bounded_block(fault):
             elif fault != "eof":
                 reader.feed_data(b"gym-ack 1 1\n")
                 assert await writes.get() == struct.pack(">III", 1, 2, FINAL | 1) + b"x"
+                observed.assert_called_once_with(
+                    1, 1, False, sha256(first[12:]).hexdigest()
+                )
                 assert not settled
                 if not fault:
                     reader.feed_data(b"gym-ack 1 2\n")
@@ -377,9 +386,11 @@ def test_pipe_requires_one_matching_ack_per_bounded_block(fault):
                 with pytest.raises(RuntimeError, match="stream failed"):
                     await exchange_task
                 assert not settled
+                assert observed.call_count == (1 if fault == "final-eof" else 0)
             else:
                 await exchange_task
                 assert settled == [1]
+                observed.assert_called_with(1, 2, True, sha256(b"x").hexdigest())
             writer.close.assert_called_once()
 
     asyncio.run(exercise())
