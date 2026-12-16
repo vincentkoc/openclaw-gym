@@ -96,4 +96,4 @@ For local Python use, wrap a training episode in `OpenClawEnvironment(episode)` 
 
 ## Prime Intellect Verifiers
 
-Run one training plan through the [Verifiers taskset and harness](../integrations/prime/README.md) from a separate Python environment on the same host. The plugin uses the OpenEnv worker above. Verifiers records the policy calls and the original Harbor reward. Use the attempt in the worker metadata to join both traces.
+Run one training plan through the [Verifiers taskset and harness](../integrations/prime/README.md) from a separate Python environment on the same host. The plugin uses the OpenEnv worker above. Choose the native Responses client for rollouts or [the Prime renderer](../integrations/prime/README.md#train-with-the-prime-renderer) for sampled tokens and log probabilities on text and function-call tasks. Verifiers records the policy calls and the original Harbor reward. Use the attempt in the worker metadata to join both traces.

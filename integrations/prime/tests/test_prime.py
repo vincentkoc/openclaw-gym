@@ -15,10 +15,17 @@ TOOL = {
     "name": "read",
     "parameters": {"type": "object", "properties": {}},
 }
-REQUEST = {
+REQUEST: dict[str, Any] = {
     "model": MODEL,
     "input": [
-        {"type": "message", "role": "user", "content": "Count the items"},
+        {
+            "type": "message",
+            "role": "user",
+            "content": [
+                {"type": "input_text", "text": "Count the "},
+                {"type": "input_text", "text": "items"},
+            ],
+        },
         {"type": "additional_tools", "tools": [TOOL]},
     ],
     "stream": True,
@@ -50,11 +57,34 @@ RESPONSE: dict[str, Any] = {
 
 
 @asynccontextmanager
-async def peers(mode):
+async def peers(mode, generate=None):
     calls, actions, resets = [], [], []
 
     async def provider(request):
         calls.append(await request.json())
+        if mode == "chat":
+            assert request.path == "/v1/chat/completions"
+            return web.json_response(
+                {
+                    "id": "chat-test",
+                    "model": MODEL,
+                    "created": 1,
+                    "object": "chat.completion",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "finish_reason": "stop",
+                            "message": {"role": "assistant", "content": "Three."},
+                        }
+                    ],
+                    "usage": {
+                        "prompt_tokens": 20,
+                        "completion_tokens": 3,
+                        "total_tokens": 23,
+                        "prompt_tokens_details": {"cached_tokens": 7},
+                    },
+                }
+            )
         if mode == "unknown":
             return web.json_response({**RESPONSE, "usage": None})
         if mode == "inconsistent":
@@ -91,6 +121,29 @@ async def peers(mode):
             if op["type"] == "close":
                 break
             actions.append(op["data"]["response"])
+            if generate and len(actions) == 1:
+                (call,) = actions[-1]["output"]
+                following = [
+                    *REQUEST["input"],
+                    call,
+                    {
+                        "type": "function_call_output",
+                        "call_id": call["call_id"],
+                        "output": [{"type": "input_text", "text": "pears"}],
+                    },
+                ]
+                await ws.send_json(
+                    {
+                        "type": "observation",
+                        "data": {
+                            "observation": {"request": {**REQUEST, "input": following}},
+                            "done": False,
+                            "reward": 0.0,
+                            "metadata": meta,
+                        },
+                    }
+                )
+                continue
             failed = mode == "truncated"
             await ws.send_json(
                 {
@@ -115,7 +168,10 @@ async def peers(mode):
 
     app = web.Application()
     app.router.add_post("/v1/responses", provider)
+    app.router.add_post("/v1/chat/completions", provider)
     app.router.add_get("/ws", worker)
+    if generate:
+        app.router.add_post("/inference/v1/generate", generate)
     runner = web.AppRunner(app)
     await runner.setup()
     try:
@@ -125,11 +181,14 @@ async def peers(mode):
         await runner.cleanup()
 
 
-def environment(port):
+def environment(port, *, chat=False):
+    agent: dict[str, Any] = {"runtime": {"type": "subprocess"}}
+    if chat:
+        agent["harness"] = {"id": "openclaw-gym-prime", "dialect": "chat_completions"}
     config = vf.SingleAgentEnvConfig.model_validate(
         {
             "taskset": {"id": "openclaw-gym-prime", "port": port, "manifest": MANIFEST},
-            "agent": {"runtime": {"type": "subprocess"}},
+            "agent": agent,
         }
     )
     return vf.SingleAgentEnv(config)
@@ -137,7 +196,7 @@ def environment(port):
 
 async def rollout(mode):
     async with peers(mode) as (port, calls, actions, resets):
-        env = environment(port)
+        env = environment(port, chat=mode == "chat")
         context = vf.ModelContext(
             model="different" if mode == "model" else MODEL,
             sampling=vf.SamplingConfig(
@@ -198,3 +257,18 @@ def test_truncated_worker_or_wrong_identity_never_scores(mode):
     )
     assert len(actions) == (1 if mode == "truncated" else 0)
     assert all(t.rewards.get("harbor") is None for t in episode.traces)
+
+
+def test_explicit_chat_client_preserves_inline_tools_and_cached_tokens():
+    episode, calls, actions, _ = asyncio.run(rollout("chat"))
+    assert episode.ok, [t.errors for t in episode.traces]
+    (body,) = calls
+    assert body["messages"] == [{"role": "user", "content": "Count the items"}]
+    assert body["max_tokens"] == 256 and not body["stream"] and not body["store"]
+    (tool,) = body["tools"]
+    assert tool["type"] == "function" and tool["function"]["name"] == "read"
+    assert tool["function"]["parameters"] == TOOL["parameters"]
+    (action,) = actions
+    assert action["id"] == "chat-test"
+    assert action["usage"] == RESPONSE["usage"]
+    assert action["output"][0]["content"][0]["text"] == "Three."

@@ -35,6 +35,28 @@ vf-run openclaw-gym-prime \
 
 Use the subprocess runtime explicitly. Only the loopback client runs in the harness. This example uses the Verifiers eval client to send native Responses requests from a **training** task. The plugin checks the model, effort, tier, inputs, tools and token cap against effective Verifiers overrides before each call. A missing or conflicting cap fails the rollout. The default worker message timeout is 1,500 seconds. Set `--env.taskset.timeout-s` high enough for setup, grading and cleanup.
 
+## Train with the Prime renderer
+
+For sampled token IDs, loss masks and log probabilities, select Verifiers' train client. Use a trusted vLLM-compatible endpoint implementing `/inference/v1/generate`. The renderer runs on the client host. Pin `TOKENIZER` to the approved base tokenizer directory with its chat template, even when `MODEL` names a served adapter. Set `BASE_URL` to the inference root ending in `/v1`. Use a fresh output directory for every invocation.
+
+This example uses the tokenizer's own template and the `qwen3` parser for JSON calls inside `<tool_call>` tags. Use a renderer and tool parser matching your actual model. Configure a non-thinking template, set `model.thinking` to `off` and leave `model.service_tier` null in the training plan.
+
+```sh
+vf-run openclaw-gym-prime \
+  --env.taskset.manifest "$MANIFEST" --env.taskset.port "$PORT" \
+  --env.agent.runtime.type subprocess --client.type train \
+  --client.renderer-model-name "$TOKENIZER" \
+  --client.renderer '{"name":"default","tool_parser":"qwen3"}' \
+  --client.base-url "$BASE_URL" --client.api-key-var "$KEY_NAME" \
+  --sampling.max-tokens "$MAX_OUTPUT" -m "$MODEL" -n 1 -r 1 -c 1 -o "$OUTPUT"
+```
+
+The renderer accepts Chat Completions. The adapter translates text, inline function schemas, function calls and their outputs. It rejects opaque reasoning, media, hosted tools, requested service tiers and incomplete responses. Use the native Responses path for those request features. For a Chat Completions eval endpoint, explicitly set the harness ID to `openclaw-gym-prime` with dialect `chat_completions` in the Verifiers agent configuration.
+
+In the saved Verifiers trace, use each call's `node` to find the sampled assistant node. The node's `mask` selects the sampled positions from `token_ids`. Its `logprobs` already covers just those positions. A renderer can rebuild the history and create multiple branches. Walk the calls in order so each sampled node contributes once. Use these original arrays for learning. The gym records the action and original Harbor grade. Its local JSONL and Hugging Face exports contain decision-level data. They do not reconstruct token IDs or log probabilities from text.
+
+The offline train test uses a tiny tokenizer and a simulated sampler. It runs Verifiers' real renderer, interceptor, two-turn tool exchange and scorer. It requires no GPU or model download.
+
 ## Verify both records
 
 - Inspect the saved Verifiers trace. Require a successful, undropped trace with a `harbor` score. A grade of zero is valid. A failed reset, missing usage, changed attempt or ungraded termination must have no Harbor reward. The command exit status alone does not establish success.
