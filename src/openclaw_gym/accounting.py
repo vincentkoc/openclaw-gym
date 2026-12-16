@@ -1,5 +1,6 @@
 """Per-request reservations and usage from Responses completion objects."""
 
+from collections.abc import Sequence
 from typing import Any
 
 from pydantic import NonNegativeInt
@@ -58,7 +59,7 @@ class Turn(Record):
         return Usage.observed(self.response)
 
 
-def accounting(plan: Manifest, turns: list[Turn]) -> dict[str, Any]:
+def accounting(plan: Manifest, turns: Sequence[Turn]) -> dict[str, Any]:
     """Report observed counts, pricing coverage and ceilings independently."""
     prices = plan.usd_per_million
     observations = [turn.usage for turn in turns]

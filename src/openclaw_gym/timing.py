@@ -3,6 +3,7 @@
 import hashlib
 import json
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -51,7 +52,7 @@ class Evidence(Record):
     response_ids: tuple[str | None, ...]
     tools: tuple[Tool, ...]
 
-    def summary(self, turns: list[Turn]) -> dict[str, Any]:
+    def summary(self, turns: Sequence[Turn]) -> dict[str, Any]:
         ids = [(turn.response or {}).get("id") for turn in turns]
         return {
             "events_digest": self.digest,

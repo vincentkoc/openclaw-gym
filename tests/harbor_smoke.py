@@ -10,7 +10,7 @@ from openclaw_gym.episode import Episode
 from openclaw_gym.harbor import HarborDriver
 from openclaw_gym.manifest import Manifest
 from openclaw_gym.policy import practice
-from openclaw_gym.timing import read_events
+from openclaw_gym.trace import Trace
 
 
 async def smoke(plan: Manifest, package: Path, output: Path, mode: str) -> None:
@@ -39,7 +39,14 @@ async def smoke(plan: Manifest, package: Path, output: Path, mode: str) -> None:
     assert len(driver.runtimes) == 1
     record = driver.runtimes[0]
     assert record.image_id and record.containers_removed
+    trace = await asyncio.to_thread(Trace.capture, env)
+    path = driver.private / "trace.json"
+    await asyncio.to_thread(trace.save, path)
+    loaded = await asyncio.to_thread(Trace.load, path)
+    assert loaded == trace
+    assert loaded.environments[0].image_id == record.image_id
     if mode == "cancel":
+        assert list(loaded.replay())[-1].truncated
         assert env.outcome.status == "cancelled"
         assert len(env.turns) == 1 and env.turns[0].response is None
         return
@@ -53,7 +60,10 @@ async def smoke(plan: Manifest, package: Path, output: Path, mode: str) -> None:
     assert metadata["uid"] != 0 and not metadata["workspace_writable"]
     assert metadata["runtime"]["requests"] == len(env.turns) == 3
     assert metadata["runtime"]["exported"]
-    evidence = await asyncio.to_thread(read_events, driver.private / "events.jsonl")
+    assert list(loaded.replay())[-1] == frame
+    assert await asyncio.to_thread(loaded.export, output / "rows.jsonl") == 3
+    evidence = loaded.native
+    assert evidence is not None
     assert evidence.summary(env.turns)["response_ids_match"]
     assert not (evidence.malformed or evidence.duplicates or evidence.unmatched_results)
     assert all(tool.success and tool.settled_at for tool in evidence.tools)

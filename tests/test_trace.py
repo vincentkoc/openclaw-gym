@@ -1,0 +1,163 @@
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from openclaw_gym.accounting import Turn
+from openclaw_gym.episode import Episode, Outcome
+from openclaw_gym.harbor import HarborDriver
+from openclaw_gym.manifest import Manifest
+from openclaw_gym.timing import read_events
+from openclaw_gym.trace import Trace
+
+PLAN = Manifest.model_validate_json(Path("examples/practice.json").read_bytes())
+REQUEST = {
+    "model": PLAN.model.requested,
+    "max_output_tokens": 1024,
+    "input": [{"type": "additional_tools", "tools": [{"name": "read"}]}],
+}
+RESPONSE = {
+    "id": "resp_test",
+    "model": PLAN.model.resolved,
+    "output": [],
+    "status": "completed",
+}
+
+
+def example(plan=PLAN):
+    return Trace(
+        schema_version="openclaw-gym/trace-v1",
+        manifest=plan,
+        manifest_digest=plan.digest,
+        trial_id=plan.trials[0].id,
+        attempt="gym-example",
+        phase_ms={},
+        elapsed_ms=41,
+        turns=(
+            Turn(request=REQUEST, requested_ms=2, response=RESPONSE, answered_ms=5),
+            Turn(
+                request=dict(REQUEST, input=["private" * 200_000]),
+                requested_ms=10,
+                response=dict(RESPONSE, id="resp_last"),
+                answered_ms=25,
+            ),
+        ),
+        outcome=Outcome(
+            status="graded", rewards={"reward": 0, "aux": 2}, reward_valid=True
+        ),
+    )
+
+
+def test_private_roundtrip_offline_replay_and_export(tmp_path):
+    trace = example()
+    path = tmp_path / "episode.json"
+    trace.save(path)
+    assert path.stat().st_mode & 0o777 == 0o600
+    with pytest.raises(FileExistsError):
+        trace.save(path)
+    loaded = Trace.load(path)
+    assert loaded == trace
+    initial, step, end = loaded.replay()
+    assert initial.observation == REQUEST
+    assert step.observation and len(step.observation["input"][0]) == 1_400_000
+    assert end.reward == 0 and end.terminated and not end.truncated
+    assert end.info and end.info.rewards == {"reward": 0, "aux": 2}
+    step.observation.clear()
+    dest = tmp_path / "training.jsonl"
+    assert loaded.export(dest) == 2
+    assert dest.stat().st_mode & 0o777 == 0o600
+    first, second = map(json.loads, dest.read_text().splitlines())
+    assert first["observation"] == REQUEST and first["action"] == RESPONSE
+    assert not first["terminated"] and first["reward"] == 0
+    assert first["next_observation"] == second["observation"] == trace.turns[1].request
+    assert second["next_observation"] is None and second["terminated"]
+    assert second["episode"]["summary"] == trace.summary()
+    assert second["episode"]["model"] == PLAN.model.model_dump()
+    assert second["usage"]["input"] is None
+    with pytest.raises(FileExistsError):
+        loaded.export(dest)
+    summary = json.dumps(loaded.summary())
+    for hidden in ("private", "additional_tools", "resp_test", "fruit-counter", "aux"):
+        assert hidden not in summary
+
+
+def test_closing_a_partial_exchange_exports_no_invented_action(tmp_path):
+    payload = example().model_dump(mode="json")
+    payload["turns"][1].update(response=None, answered_ms=None)
+    payload["outcome"] = {"status": "cancelled"}
+    trace = Trace.model_validate_json(json.dumps(payload))
+    (row,) = trace.transitions()
+    assert row["next_observation"] == trace.turns[1].request
+    assert row["reward"] is None and row["truncated"] and not row["terminated"]
+    assert trace.summary()["accounting"]["responses"] == 1
+    assert trace.export(tmp_path / "partial.jsonl") == 1
+
+
+def test_real_setup_failure_has_replay_but_no_training_rows(tmp_path):
+    driver = HarborDriver(PLAN, PLAN.trials[0], tmp_path / "missing", tmp_path / "runs")
+    env = Episode(PLAN, PLAN.trials[0], driver)
+    with pytest.raises(ValueError, match="finished"):
+        Trace.capture(env)
+    end = asyncio.run(env.reset())
+    trace = Trace.capture(env)
+    assert list(trace.replay()) == [end] and end.truncated
+    assert trace.summary()["native"] is None
+    with pytest.raises(ValueError, match="no submitted"):
+        trace.export(tmp_path / "empty")
+    assert not (tmp_path / "empty").exists()
+
+
+def test_evaluation_replays_but_cannot_create_a_training_file(tmp_path):
+    data = json.loads(PLAN.model_dump_json())
+    data["split"] = "evaluation"
+    data["trials"][0]["task"].update(name="benchmark/test", source="registry")
+    trace = example(Manifest.model_validate_json(json.dumps(data)))
+    assert list(trace.replay())[-1].terminated
+    with pytest.raises(ValueError, match="evaluation"):
+        list(trace.transitions())
+    with pytest.raises(ValueError, match="evaluation"):
+        trace.export(tmp_path / "held-out")
+    assert not (tmp_path / "held-out").exists()
+
+
+@pytest.mark.parametrize(
+    "field", ["timing", "missing", "identity", "model", "outcome", "budget"]
+)
+def test_inconsistent_trace_is_rejected(field):
+    data = example().model_dump(mode="json")
+    if field == "timing":
+        data["turns"][0]["answered_ms"] = 11
+    elif field == "missing":
+        data["turns"][-1].update(response=None, answered_ms=None)
+    elif field == "identity":
+        data["manifest"]["trials"][0]["id"] = "other"
+    elif field == "model":
+        data["turns"][0]["request"]["model"] = "other"
+    elif field == "outcome":
+        data["turns"][1]["response"]["status"] = "incomplete"
+    else:
+        data["turns"][0]["response"]["usage"] = {"output_tokens": 1025}
+    with pytest.raises(ValidationError):
+        Trace.model_validate_json(json.dumps(data))
+
+
+def test_timing_is_carried_in_terminal_transition(tmp_path):
+    events = tmp_path / "events.jsonl"
+    event = {
+        "type": "tool.call",
+        "source": "runtime",
+        "sessionId": "session",
+        "traceId": "trace",
+        "runId": "run",
+        "ts": "2025-01-01T12:00:00Z",
+        "data": {"toolCallId": "inner", "name": "read"},
+    }
+    events.write_text(json.dumps(event) + "\n")
+    trace = example().model_copy(update={"native": read_events(events)})
+    first, last = trace.transitions()
+    assert "episode" not in first
+    assert last["episode"]["tools"][0]["call_id"] == "inner"
+    assert last["episode"]["tools"][0]["returned_at"] is None
+    assert last["episode"]["summary"]["native"]["missing_results"] == 1

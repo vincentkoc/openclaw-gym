@@ -38,6 +38,11 @@ class Outcome(Record):
             raise ValueError("graded episodes need a valid grader result")
         return self
 
+    def frame(self, key: str) -> "Frame":
+        graded = self.status == "graded"
+        reward = (self.rewards or {})[key] if graded else None
+        return Frame(None, reward, graded, not graded, self)
+
 
 class Frame(NamedTuple):
     observation: Payload | None
@@ -52,6 +57,44 @@ Driver = Callable[[Decide], Awaitable[Outcome]]
 
 class StopEpisode(RuntimeError):
     """Stop a driver at the provider boundary, even if it handles agent errors."""
+
+
+def prepare_request(
+    plan: Manifest, request: Payload, count: int, charged: int
+) -> Payload | Status:
+    limits, model = plan.limits, plan.model
+    output = request.get("max_output_tokens", limits.output_tokens_per_request)
+    if (
+        request.get("model") != model.requested
+        or type(output) is not int
+        or output <= 0
+    ):
+        return "invalid_request"
+    output = min(output, limits.output_tokens_per_request)
+    reserved = limits.input_tokens_per_request + output
+    if count >= limits.requests or charged + reserved > limits.total_tokens:
+        return "budget_exhausted"
+    request = {**request, "max_output_tokens": output}
+    if model.service_tier is not None:
+        request["service_tier"] = model.service_tier
+    return request
+
+
+def response_charge(plan: Manifest, turn: Turn) -> int | Status:
+    usage = turn.usage
+    output = turn.request["max_output_tokens"]
+    inputs = plan.limits.input_tokens_per_request
+    if (usage.input or 0) > inputs or (usage.output or 0) > output:
+        return "budget_exhausted"
+    response = turn.response or {}
+    model = plan.model.resolved
+    if (
+        response.get("status") != "completed"
+        or not isinstance(response.get("output"), list)
+        or (model is not None and response.get("model") != model)
+    ):
+        return "invalid_response"
+    return inputs + output if usage.total is None else usage.total
 
 
 class Episode:
@@ -138,27 +181,12 @@ class Episode:
         raise StopEpisode(self._halt)
 
     async def _decide(self, request: Payload) -> Payload:
-        limits = self.plan.limits
-        model = self.plan.model
         if self._halt or (self._answer is not None and not self._answer.done()):
             self._stop("invalid_request")
-        output = request.get("max_output_tokens", limits.output_tokens_per_request)
-        if (
-            request.get("model") != model.requested
-            or type(output) is not int
-            or output <= 0
-        ):
-            self._stop("invalid_request")
-        output = min(output, limits.output_tokens_per_request)
-        reserved = limits.input_tokens_per_request + output
-        if (
-            len(self.turns) >= limits.requests
-            or self._charged + reserved > limits.total_tokens
-        ):
-            self._stop("budget_exhausted")
-        request = {**request, "max_output_tokens": output}
-        if model.service_tier is not None:
-            request["service_tier"] = model.service_tier
+        ready = prepare_request(self.plan, request, len(self.turns), self._charged)
+        if isinstance(ready, str):
+            self._stop(ready)
+        request = ready
         turn = Turn(request=deepcopy(request), requested_ms=self._ms())
         self.turns.append(turn)
         self._answer = asyncio.get_running_loop().create_future()
@@ -168,18 +196,10 @@ class Episode:
             self._stop("invalid_response")
         turn = turn.model_copy(update={"response": response, "answered_ms": self._ms()})
         self.turns[-1] = turn
-        usage = turn.usage
-        if (usage.input or 0) > limits.input_tokens_per_request or (
-            usage.output or 0
-        ) > output:
-            self._stop("budget_exhausted")
-        self._charged += reserved if usage.total is None else usage.total
-        if (
-            response.get("status") != "completed"
-            or not isinstance(response.get("output"), list)
-            or (model.resolved is not None and response.get("model") != model.resolved)
-        ):
-            self._stop("invalid_response")
+        charge = response_charge(self.plan, turn)
+        if isinstance(charge, str):
+            self._stop(charge)
+        self._charged += charge
         return deepcopy(response)
 
     async def _run(self) -> Frame:
@@ -202,6 +222,4 @@ class Episode:
             result = result.model_copy(update={"status": "verifier_failed"})
         self.elapsed_ms = self._ms()
         self.outcome = result
-        graded = result.status == "graded"
-        reward = (result.rewards or {}).get(key) if graded else None
-        return Frame(None, reward, graded, not graded, result)
+        return result.frame(key)

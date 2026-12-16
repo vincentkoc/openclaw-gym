@@ -77,3 +77,13 @@ The adapter uses Node 24 or 26 from the image when available and Harbor's Node i
 Use `openclaw_gym.timing.read_events(path)` on the private `events.jsonl` from one native session. Its `summary(env.turns)` compares the ordered response IDs against the trainer exchange and reports missing, malformed and duplicate tool evidence. The parser uses runtime events for tool clocks and transcript messages for response IDs.
 
 Each tool preserves its own start and return. A background exec also records the first matching terminal process poll with an exit code or signal in the same trace, session and run. A missing or ambiguous match leaves `settled_at` unknown. The poll bounds completion from above. Nested intervals can overlap, so adding them would overstate elapsed time. A grade alone establishes neither complete timing nor usage coverage.
+
+## Replay and export
+
+After exiting `async with Episode(...)` and before resetting, call `Trace.capture(env)` from `openclaw_gym.trace`, then `trace.save(driver.private / "trace.json")`. The private trace contains the manifest, trial identity, Harbor timings and runtime evidence, full decisions, native tool clocks when available, and the original outcome. Recording is synchronous. In an async trainer use `await asyncio.to_thread(Trace.capture, env)`.
+
+`Trace.load(path)` checks manifest identity, decision order, budgets and timing. `trace.replay()` iterates the observations and final frame offline. It uses the recorded grade. It never invokes OpenClaw, a model, Docker or a verifier. `trace.summary()` omits prompts, actions, model names, error details and raw tool content. Use non-sensitive trial IDs.
+
+For training plans, iterate `trace.transitions()` or call `trace.export(path)` for private JSONL. Each `openclaw-gym/transition-v1` row contains the observation, submitted Responses action, next observation, reward, termination flags, timing, usage and attempt identity. The last row carries episode provenance, tool clocks and outcome. When a policy is interrupted, the last submitted action can have both a next observation and a truncation with unknown reward. An unanswered observation never creates an action. An episode with no submitted actions has no rows. Filter truncated or invalid actions according to your learner's needs. Evaluation export is disabled.
+
+Trace and export files require fresh paths and are created with owner-only access. Keep them, task outputs and Harbor logs private. A trace is a local record of a trusted run. Its manifest digest does not authenticate the results.
