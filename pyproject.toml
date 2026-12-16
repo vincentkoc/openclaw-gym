@@ -1,0 +1,23 @@
+[project]
+name = "openclaw-gym"
+version = "0.1.0"
+description = "Train and evaluate OpenClaw agents on Harbor tasks"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["harbor==0.27.0", "pydantic>=2.14,<3"]
+
+[project.scripts]
+openclaw-gym = "openclaw_gym.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=9,<10", "ruff>=0.17,<0.18", "ty>=1,<2"]
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.ruff.lint]
+extend-select = ["I", "UP", "B", "ASYNC"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
