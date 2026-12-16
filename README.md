@@ -25,3 +25,24 @@ The manifest fixes a serial trial order, unique IDs, per-trial budgets, Harbor v
 - Never adjust a grader to improve a score. Use fresh output directories and keep raw logs private.
 
 For development, install with `python -m pip install --group dev .` using pip 25.1 or newer. Run `ruff format --check .`, `ruff check .`, `ty check`, and `python -m pytest -q`.
+
+## Step a policy
+
+`Episode` is an async, single-consumer interface. A driver runs one attempt, offers each native Responses request through `await decide(request)`, and returns the grader's `Outcome`. A policy supplies a completed Responses object containing the model, output items and any observed usage. The agent executes tool calls between decisions. A trainer can consume the same five fields at reset and after every action.
+
+```python
+from openclaw_gym.episode import Episode
+
+
+async def rollout(plan, driver, policy):
+    async with Episode(plan, plan.trials[0], driver) as env:
+        observation, reward, terminated, truncated, info = await env.reset()
+        while observation is not None:
+            action = await policy(observation)
+            observation, reward, terminated, truncated, info = await env.step(action)
+        return reward, terminated, truncated, info
+```
+
+A valid grade terminates the episode, even when the score is zero. A setup failure, interruption, invalid reply, missing score or exhausted budget truncates it with an unknown reward. Any raw grade remains available in `info.rewards`. Reset and context exit wait for the previous driver to clean up. Keep `env.turns` private. These snapshots include the full model inputs and outputs.
+
+The loop reserves the declared input allowance and capped output before yielding each request. Complete usage releases unused tokens. Unknown usage consumes the full reservation. Input is checked against reported usage after a response. Set the input allowance to the maximum the model can accept and enforce provider quotas at the endpoint. `accounting(plan, env.turns)` in `openclaw_gym.accounting` reports coverage and separates observed price estimates from cumulative reservation ceilings. It has no invoice source.
