@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import json
+import os
 import signal
 import sys
 import tarfile
@@ -12,13 +13,20 @@ from typing import TextIO
 
 from pydantic import ValidationError
 
-from openclaw_gym.episode import Episode
+from openclaw_gym.episode import Decide, Episode, Payload
+from openclaw_gym.gateway import ResponsesPolicy
 from openclaw_gym.manifest import Manifest
 from openclaw_gym.policy import practice
 from openclaw_gym.trace import Trace
 
 
-async def _run(plan: Manifest, args: argparse.Namespace, report: TextIO) -> int:
+async def _practice(observation: Payload) -> Payload:
+    return practice(observation)
+
+
+async def _run(
+    plan: Manifest, args: argparse.Namespace, report: TextIO, policies: list[Decide]
+) -> int:
     from openclaw_gym.harbor import HarborDriver
 
     # asyncio.run handles Ctrl-C. Give SIGTERM the same Harbor teardown path.
@@ -30,10 +38,7 @@ async def _run(plan: Manifest, args: argparse.Namespace, report: TextIO) -> int:
         driver = HarborDriver(plan, spec, args.package, args.output, args.tasks_dir)
         env = Episode(plan, spec, driver)
         try:
-            async with env:
-                frame = await env.reset()
-                while frame.observation is not None:
-                    frame = await env.step(practice(frame.observation))
+            frame = await env.rollout(policies[index - 1])
         finally:
             if env.outcome:
                 trace = await asyncio.to_thread(Trace.capture, env)
@@ -47,6 +52,8 @@ async def _run(plan: Manifest, args: argparse.Namespace, report: TextIO) -> int:
         if any(runtime.containers_removed is not True for runtime in driver.runtimes):
             return 1  # Do not allocate the next trial with outstanding cleanup.
         if frame.truncated:
+            if args.gateway or (frame.info and frame.info.status == "policy_failed"):
+                return 1
             code = 1
     return code
 
@@ -81,15 +88,27 @@ def _dispatch(args: argparse.Namespace) -> int:
         )
         return 0
 
-    if (
-        plan.split != "train"
-        or plan.model.provider != "fixture"
-        or plan.model.requested != "fruit-counter-v1"
-        or any(t.task.name != "openclaw-gym/fruit-count" for t in plan.trials)
+    policies: list[Decide]
+    if args.gateway:
+        if plan.model.provider == "fixture":
+            raise ValueError("choose the actual model provider before using a gateway")
+        # Remove these trial-only credentials before importing the Harbor driver
+        # or spawning any of its subprocesses. No ambient provider key fallback.
+        policies = [
+            ResponsesPolicy(
+                args.gateway, os.environ.pop(f"OPENCLAW_GYM_TOKEN_{i}", None)
+            )
+            for i in range(1, len(plan.trials) + 1)
+        ]
+    elif (
+        plan.split == "train"
+        and plan.model.provider == "fixture"
+        and plan.model.requested == "fruit-counter-v1"
+        and all(t.task.name == "openclaw-gym/fruit-count" for t in plan.trials)
     ):
-        raise ValueError(
-            "run requires the practice plan. Use the Python API for other policies"
-        )
+        policies = [_practice] * len(plan.trials)
+    else:
+        raise ValueError("supply --gateway for this policy or use the practice plan")
     args.output.mkdir(mode=0o700, parents=True)
     report = sys.stdout
     with (
@@ -97,19 +116,20 @@ def _dispatch(args: argparse.Namespace) -> int:
         redirect_stdout(log),
         redirect_stderr(log),
     ):
-        return asyncio.run(_run(plan, args, report))
+        return asyncio.run(_run(plan, args, report, policies))
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="openclaw-gym")
     commands = parser.add_subparsers(dest="command", required=True)
     validate = commands.add_parser("validate", help="check a pinned trial plan")
-    run = commands.add_parser("run", help="run a serial Harbor practice plan")
+    run = commands.add_parser("run", help="run a serial Harbor plan")
     for command in (validate, run):
         command.add_argument("manifest", type=Path)
         command.add_argument("--tasks-dir", type=Path)
         command.add_argument("--package", type=Path, required=command is run)
     run.add_argument("--output", type=Path, required=True, help="new private directory")
+    run.add_argument("--gateway", help="full URL of a host-side Responses gateway")
     replay = commands.add_parser("replay", help="replay decision frames offline")
     export = commands.add_parser("export", help="write private training transitions")
     for command in (replay, export):

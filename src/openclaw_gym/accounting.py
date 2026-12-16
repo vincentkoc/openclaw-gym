@@ -1,7 +1,7 @@
 """Per-request reservations and usage from Responses completion objects."""
 
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import NonNegativeInt
 
@@ -59,6 +59,25 @@ class Turn(Record):
         return Usage.observed(self.response)
 
 
+def response_charge(
+    plan: Manifest, turn: Turn
+) -> int | Literal["invalid_response", "budget_exhausted"]:
+    usage = turn.usage
+    output = turn.request["max_output_tokens"]
+    inputs = plan.limits.input_tokens_per_request
+    if (usage.input or 0) > inputs or (usage.output or 0) > output:
+        return "budget_exhausted"
+    response = turn.response or {}
+    model = plan.model.resolved
+    if (
+        response.get("status") != "completed"
+        or not isinstance(response.get("output"), list)
+        or (model is not None and response.get("model") != model)
+    ):
+        return "invalid_response"
+    return inputs + output if usage.total is None else usage.total
+
+
 def accounting(plan: Manifest, turns: Sequence[Turn]) -> dict[str, Any]:
     """Report observed counts, pricing coverage and ceilings independently."""
     prices = plan.usd_per_million
@@ -71,14 +90,28 @@ def accounting(plan: Manifest, turns: Sequence[Turn]) -> dict[str, Any]:
         coverage[key] = len(known)
         totals[key] = sum(known) if known and len(known) == len(turns) else None
 
-    estimate = reservation = None
-    max_inputs = len(turns) * plan.limits.input_tokens_per_request
-    max_outputs = sum(turn.request["max_output_tokens"] for turn in turns)
+    # An unanswered or invalid decision never releases its reservation.
+    held = [
+        turn
+        for turn, usage in zip(turns, observations, strict=True)
+        if usage.total is None or isinstance(response_charge(plan, turn), str)
+    ]
+
+    def reservation(requests: Sequence[Turn]) -> tuple[int, float | None]:
+        inputs = len(requests) * plan.limits.input_tokens_per_request
+        outputs = sum(turn.request["max_output_tokens"] for turn in requests)
+        cost = None
+        if prices is not None:
+            cost = (
+                inputs * max(prices.input, prices.cached_input)
+                + outputs * prices.output
+            ) / 1_000_000
+        return inputs + outputs, cost
+
+    reserved_tokens, reserved_usd = reservation(turns)
+    held_tokens, held_usd = reservation(held)
+    estimate = None
     if prices is not None:
-        reservation = (
-            max_inputs * max(prices.input, prices.cached_input)
-            + max_outputs * prices.output
-        ) / 1_000_000
         inputs, cached, outputs = totals["input"], totals["cached"], totals["output"]
         if inputs is not None and cached is not None and outputs is not None:
             estimate = (
@@ -92,8 +125,11 @@ def accounting(plan: Manifest, turns: Sequence[Turn]) -> dict[str, Any]:
         "responses": sum(turn.response is not None for turn in turns),
         "coverage": coverage,
         "tokens": totals,
-        "reserved_tokens": max_inputs + max_outputs,
+        "reserved_tokens": reserved_tokens,
+        "held_requests": len(held),
+        "held_tokens": held_tokens,
+        "held_reservation_usd": held_usd,
         "observed_estimate_usd": estimate,
-        "reservation_usd": reservation,
+        "reservation_usd": reserved_usd,
         "invoice_usd": None,
     }

@@ -68,17 +68,19 @@ def as_stream(response: Payload) -> bytes:
             emit("function_call_arguments.delta", **location, delta=item["arguments"])
         elif item["type"] == "message":
             for part_index, part in enumerate(item["content"]):
+                refusal = part["type"] == "refusal"
+                field = "refusal" if refusal else "text"
                 emit(
                     "content_part.added",
                     **location,
                     content_index=part_index,
-                    part=dict(part, text=""),
+                    part={**part, field: ""},
                 )
                 emit(
-                    "output_text.delta",
+                    "refusal.delta" if refusal else "output_text.delta",
                     **location,
                     content_index=part_index,
-                    delta=part["text"],
+                    delta=part[field],
                 )
         emit("output_item.done", output_index=index, item=item)
     emit("completed", response=response)
