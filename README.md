@@ -136,7 +136,9 @@ Run the loopback gateway smoke with an isolated copy of the practice task and a 
 
 Use `openclaw_gym.timing.read_events(path)` on the private `events.jsonl` from one native session. Its `summary(env.turns)` compares the ordered response IDs against the trainer exchange and reports failed tools separately from missing, malformed and duplicate evidence. The parser uses runtime events for tool clocks and transcript messages for response IDs.
 
-Each tool preserves its own start and return. A background exec also records the first matching terminal process poll with an exit code or signal in the same trace, session and run. A missing or ambiguous match leaves `settled_at` unknown. The poll bounds completion from above. Nested intervals can overlap, so adding them would overstate elapsed time. A grade alone establishes neither complete timing nor usage coverage.
+Each tool preserves its own start and return. For a background exec, the earliest matching terminal poll in the same trace, session and run bounds completion from above. Duplicate launch or poll identities cannot establish that bound. Missing evidence or conflicting exit codes or signals leave `settled_at` unknown. Nested intervals can overlap, so adding them would overstate elapsed time.
+
+A successful poll can report a failed command. `failed_tools` counts unsuccessful tool results. `failed_processes` counts background commands with a confirmed nonzero exit or signal, once per launch. `pending_processes` counts launches without a confirmed completion. A grade alone establishes neither complete timing nor usage coverage.
 
 ## Replay and export
 

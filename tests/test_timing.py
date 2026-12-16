@@ -72,7 +72,71 @@ def test_background_clock_and_nested_overlap_survive_out_of_order_events(tmp_pat
     assert job.milliseconds(job.settled_at) == 5000
     assert process.milliseconds(process.returned_at) == 2000
     assert job.final_poll_id == process.call_id and job.exit_code == 7
-    assert evidence.summary([])["pending_processes"] == 0
+    summary = evidence.summary([])
+    assert summary["pending_processes"] == summary["failed_tools"] == 0
+    assert summary["failed_processes"] == 1
+
+
+@pytest.mark.parametrize(
+    "duplicate",
+    [
+        event(3, "launch", "exec"),
+        event(3, "launch", "exec", details={"status": "running", "sessionId": "x"}),
+        event(5, "poll", "process", args={"action": "list"}),
+        poll(status="failed", code=7)[1],
+    ],
+)
+def test_duplicate_tool_identity_cannot_establish_background_exit(tmp_path, duplicate):
+    evidence = read(tmp_path, *launch(), *poll(), duplicate)
+    job = evidence.tools[0]
+    assert evidence.duplicates == 1
+    assert job.milliseconds(job.returned_at) == 1000
+    assert job.settled_at is job.final_poll_id is job.exit_code is None
+    assert evidence.summary([])["pending_processes"] == 1
+
+
+@pytest.mark.parametrize("code", [0, 7])
+def test_terminal_polls_must_agree_before_using_the_earliest_bound(tmp_path, code):
+    later = [
+        event(7, "later", "process", args={"action": "poll", "sessionId": "a:b"}),
+        event(
+            8,
+            "later",
+            "process",
+            details={
+                "status": "failed" if code else "completed",
+                "sessionId": "a:b",
+                "exitCode": code,
+            },
+        ),
+    ]
+    evidence = read(tmp_path, *launch(), *later, *poll())
+    job = evidence.tools[0]
+    if code:
+        assert job.final_poll_id is job.settled_at is job.exit_code is None
+    else:
+        assert job.final_poll_id == "poll" and job.exit_code == 0
+        assert job.milliseconds(job.settled_at) == 5000
+    assert evidence.summary([])["failed_processes"] == 0
+
+
+def test_background_signal_is_a_process_failure_even_if_the_poll_succeeded(tmp_path):
+    call, result = poll(status="failed", code=None)
+    result["data"]["result"]["details"]["exitSignal"] = "SIGTERM"
+    evidence = read(tmp_path, *launch(), call, result)
+    summary = evidence.summary([])
+    assert summary["failed_tools"] == summary["pending_processes"] == 0
+    assert summary["failed_processes"] == 1
+
+
+def test_running_result_is_not_an_exit_receipt(tmp_path):
+    call, result = launch()
+    result["data"]["result"]["details"].update(exitCode=1, exitSignal="SIGTERM")
+    evidence = read(tmp_path, call, result)
+    job = evidence.tools[0]
+    assert job.exit_code is job.exit_signal is job.settled_at is None
+    assert evidence.summary([])["pending_processes"] == 1
+    assert evidence.summary([])["failed_processes"] == 0
 
 
 @pytest.mark.parametrize(

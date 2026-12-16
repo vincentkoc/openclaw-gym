@@ -74,6 +74,12 @@ class Evidence(Record):
             "pending_processes": sum(
                 t.background and t.settled_at is None for t in self.tools
             ),
+            "failed_processes": sum(
+                t.background
+                and t.settled_at is not None
+                and (t.exit_code not in (None, 0) or t.exit_signal is not None)
+                for t in self.tools
+            ),
         }
 
 
@@ -162,6 +168,7 @@ def read_events(path: Path) -> Evidence:
     responses: list[str | None] = []
     calls: dict[Key, tuple[datetime, str | None]] = {}
     results: dict[Key, _Result] = {}
+    ambiguous: set[Key] = set()
     with path.open("rb") as file:
         for raw in file:
             digest.update(raw)
@@ -183,10 +190,11 @@ def read_events(path: Path) -> Evidence:
                 at = datetime.fromisoformat(_field(event, "ts"))
                 if at.tzinfo is None:
                     raise ValueError("timestamp without a timezone")
+                if key in (calls if kind == "tool.call" else results):
+                    duplicates += 1
+                    ambiguous.add(key)
+                    continue
                 if kind == "tool.call":
-                    if key in calls:
-                        duplicates += 1
-                        continue
                     args = _object(data.get("args", {}))
                     poll = (
                         _text(args.get("sessionId"))
@@ -195,9 +203,6 @@ def read_events(path: Path) -> Evidence:
                     )
                     calls[key] = at, poll
                 else:
-                    if key in results:
-                        duplicates += 1
-                        continue
                     success = data.get("success")
                     details = _object(
                         _object(data.get("result", {})).get("details", {})
@@ -234,13 +239,14 @@ def read_events(path: Path) -> Evidence:
             success=success,
             background=background,
             settled_at=None if background else end,
-            exit_code=code,
-            exit_signal=signal,
+            exit_code=None if background else code,
+            exit_signal=None if background else signal,
         )
         if background and handle:
             launches[len(tools)] = (scope, handle)
         if (
             poll
+            and key not in ambiguous
             and poll == handle
             and status in {"completed", "failed"}
             and (code is not None or signal)
@@ -251,11 +257,15 @@ def read_events(path: Path) -> Evidence:
     counts = Counter(launches.values())
     for index, process in launches.items():
         job = tools[index]
-        if counts[process] != 1 or job.returned_at is None:
+        if (
+            counts[process] != 1
+            or job.returned_at is None
+            or (job.scope, job.call_id, job.name) in ambiguous
+        ):
             continue
-        # Keep the launch clock intact. A poll bounds completion from above.
+        # The earliest poll bounds completion only if the exit evidence agrees.
         matches = [p for p in polls[process] if p.started_at >= job.returned_at]
-        if matches:
+        if len({(p.exit_code, p.exit_signal) for p in matches}) == 1:
             final = min(matches, key=lambda p: p.returned_at or p.started_at)
             tools[index] = job.model_copy(
                 update={
