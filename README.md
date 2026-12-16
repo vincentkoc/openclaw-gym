@@ -27,11 +27,11 @@ Harbor's packager hashes the instruction, environment and verifier. The manifest
 - Keep held-out benchmarks in separate `evaluation` plans. Registry tasks use an immutable Harbor package digest. Validation lists their IDs as pending. Add `--resolve-tasks` to fetch and rehash the pinned packages before starting a trial. See [Check a matched evaluation](docs/evaluation.md). Validation alone does not run a task or establish the image, provider snapshot, or billing.
 - Never adjust a grader to improve a score. Use fresh output directories and keep raw logs private.
 
-For development, install with `python -m pip install --group dev '.[gymnasium]'` using pip 25.1 or newer. Run `ruff format --check .`, `ruff check .`, `ty check`, and `python -m pytest -q`.
+For development, install with `python -m pip install --group dev '.[gymnasium,huggingface]'` using pip 25.1 or newer. Run `ruff format --check .`, `ruff check .`, `ty check`, and `python -m pytest -q`.
 
 ## Step a policy
 
-For the synchronous Gymnasium interface, see [Train on OpenClaw decisions](docs/training.md).
+See [Train on OpenClaw decisions](docs/training.md) for Gymnasium and local Hugging Face Datasets.
 
 `Episode` is an async, single-consumer interface. A driver runs one attempt, offers each native Responses request through `await decide(request)`, and returns the grader's `Outcome`. A policy supplies a completed Responses object containing the model, output items and any observed usage. The agent executes tool calls between decisions. A trainer can consume the same five fields at reset and after every action.
 
@@ -135,6 +135,6 @@ After exiting `async with Episode(...)` and before resetting, call `Trace.captur
 
 `Trace.load(path)` checks manifest identity, decision order, budgets and timing. `trace.replay()` iterates the observations and final frame offline. It uses the recorded grade. It never invokes OpenClaw, a model, Docker or a verifier. `trace.summary()` omits prompts, actions, model names, error details and raw tool content. Use non-sensitive trial IDs.
 
-For training plans, iterate `trace.transitions()` or call `trace.export(path)` for private JSONL. Each `openclaw-gym/transition-v1` row contains the observation, submitted Responses action, next observation, reward, termination flags, timing, usage and attempt identity. The last row carries episode provenance, tool clocks and outcome. When a policy is interrupted, the last submitted action can have both a next observation and a truncation with unknown reward. An unanswered observation never creates an action. An episode with no submitted actions has no rows. Filter truncated or invalid actions according to your learner's needs. Evaluation export is disabled.
+For training plans, iterate `trace.transitions()`, call `trace.export(path)` for private JSONL, or [export a Hugging Face Dataset](docs/training.md#hugging-face-datasets). Each `openclaw-gym/transition-v1` row contains the observation, submitted Responses action, next observation, reward, termination flags, timing, usage and attempt identity. The last row carries episode provenance, tool clocks and outcome. When a policy is interrupted, the last submitted action can have both a next observation and a truncation with unknown reward. An unanswered observation never creates an action. An episode with no submitted actions has no rows. Filter truncated or invalid actions according to your learner's needs. Evaluation export is disabled.
 
 Trace and export files require fresh paths and are created with owner-only access. Keep them, task outputs and Harbor logs private. A trace is a local record of a trusted run. Its manifest digest does not authenticate the results.

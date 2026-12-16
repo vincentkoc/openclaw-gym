@@ -161,3 +161,60 @@ def test_timing_is_carried_in_terminal_transition(tmp_path):
     assert last["episode"]["tools"][0]["call_id"] == "inner"
     assert last["episode"]["tools"][0]["returned_at"] is None
     assert last["episode"]["summary"]["native"]["missing_results"] == 1
+
+
+def test_huggingface_roundtrip_preserves_native_payloads_and_episode(tmp_path):
+    import subprocess
+
+    from datasets import Dataset, load_from_disk
+
+    trace = example()
+    path = tmp_path / "source.json"
+    trace.save(path)
+    output = tmp_path / "training"
+    args = [
+        "openclaw-gym",
+        "export",
+        str(path),
+        "--format",
+        "huggingface",
+        "--output",
+        str(output),
+    ]
+    result = subprocess.run(args, check=True, capture_output=True, text=True)
+    assert json.loads(result.stdout) == {"transitions": 2}
+    assert output.stat().st_mode & 0o777 == 0o700
+    assert all(f.stat().st_mode & 0o077 == 0 for f in output.iterdir())
+    again = subprocess.run(args, check=False, capture_output=True, text=True)
+    assert again.returncode == 2 and "already exists" in again.stderr
+    dataset = load_from_disk(str(output))
+    assert isinstance(dataset, Dataset)
+    assert str(dataset.split) == "train"
+    expected = [{"episode": None, **row} for row in trace.transitions()]
+    assert list(dataset) == expected
+
+
+def test_huggingface_keeps_unknown_rewards_and_usage_and_rejects_evaluation(tmp_path):
+    from openclaw_gym.huggingface import as_dataset, save_dataset
+
+    data = json.loads(example().model_dump_json())
+    data["attempt"] = "partial"
+    data["turns"][1].update(response=None, answered_ms=None)
+    data["outcome"] = {"status": "cancelled"}
+    partial = Trace.model_validate_json(json.dumps(data))
+    dataset = as_dataset([example(), partial])
+    assert len(dataset) == 3 and dataset.cache_files == []
+    assert dataset[2] == next(partial.transitions())
+    assert dataset[2]["reward"] is None and dataset[2]["truncated"]
+    assert dataset[2]["usage"]["input"] is None
+    assert dataset[1]["reward"] == 0.0 and dataset[1]["terminated"]
+
+    plan = json.loads(PLAN.model_dump_json())
+    plan["split"] = "evaluation"
+    plan["trials"][0]["task"].update(name="benchmark/test", source="registry")
+    held = example(Manifest.model_validate_json(json.dumps(plan)))
+    with pytest.raises(ValueError, match="evaluation"):
+        save_dataset([partial, held], tmp_path / "denied")
+    with pytest.raises(ValueError, match="no submitted"):
+        save_dataset([], tmp_path / "empty")
+    assert not list(tmp_path.iterdir())
