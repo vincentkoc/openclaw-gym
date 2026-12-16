@@ -7,8 +7,9 @@ requires-python = ">=3.12"
 dependencies = ["harbor==0.27.0", "httpx>=0.28,<1", "pydantic>=2.14,<3"]
 
 [project.optional-dependencies]
-huggingface = ["datasets>=5.2,<6"]
 gymnasium = ["anyio>=4,<5", "gymnasium>=1.4,<2"]
+huggingface = ["datasets>=5.2,<6"]
+openenv = ["anyio>=4,<5", "openenv>=1,<2", "fastapi>=0.115,<1", "uvicorn>=0.24,<1"]
 
 [project.scripts]
 openclaw-gym = "openclaw_gym.cli:main"
