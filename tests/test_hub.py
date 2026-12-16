@@ -138,3 +138,50 @@ def test_cli_hf_roundtrip_from_an_empty_directory(tmp_path, monkeypatch):
     assert (
         run("validate", "cached/practice.json", "--tasks-dir", "cached/tasks") == report
     )
+
+
+def test_space_cli_stages_a_complete_native_package(tmp_path):
+    from huggingface_hub import SpaceCard
+    from openenv.cli._cli_utils import validate_env_structure
+    from openenv.validation.manifest import NormalizedManifestV2
+    from openenv.validation.parsers.openenv_yaml import OpenEnvYamlParser
+    from openenv.validation.runtime.contracts import load_runtime_plan
+
+    from openclaw_gym.hub import export_space
+
+    space = tmp_path / "space"
+    result = subprocess.run(
+        [sys.executable, "-m", "openclaw_gym", "hf", "space", "--output", "space"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        timeout=30,
+    )
+    task = gym.Manifest.practice().trial().task
+    assert json.loads(result.stdout) == {"task_digest": task.digest}
+    task.verify(Task(space / "openclaw_gym/practice"))
+    with pytest.raises(FileExistsError):
+        export_space(space)
+
+    assert not validate_env_structure(space)
+    assert SpaceCard.load(space / "README.md").data.sdk == "docker"
+    spec = OpenEnvYamlParser().parse(space)
+    assert isinstance(spec, NormalizedManifestV2)
+    assert spec.execution.kind == "openenv_ws"
+    assert spec.resources.cpu == task.resources.cpus
+    assert spec.resources.memory_mb == task.resources.memory_mb
+    assert spec.resources.disk_mb == task.resources.storage_mb
+    assert [
+        a["operation"] for a in load_runtime_plan(space, spec.execution).actions
+    ] == ["read", "write", "finish"]
+    paths = {p.relative_to(space).as_posix() for p in space.rglob("*") if p.is_file()}
+    assert {
+        "Dockerfile",
+        "server/app.py",
+        "client.py",
+        "openclaw_gym/bridge.mjs",
+    } <= paths
+    assert not any(p.is_symlink() for p in space.rglob("*"))
+    assert not any(
+        "parity" in p or "native_task" in p or p.endswith(".jsonl") for p in paths
+    )

@@ -70,10 +70,11 @@ def run_command(
 
 def _dispatch(args: argparse.Namespace) -> int:
     if args.command == "hf":
-        from openclaw_gym.hub import export_practice, load_practice
+        from openclaw_gym.hub import export_practice, export_space, load_practice
 
-        if args.action == "dataset":
-            task = export_practice(args.output)
+        if args.action in ("dataset", "space"):
+            export = export_space if args.action == "space" else export_practice
+            task = export(args.output)
             print(json.dumps({"task_digest": task.digest}))
         else:
             source = Path(args.source)
@@ -147,12 +148,15 @@ def main() -> None:
     dataset = actions.add_parser(
         "dataset", help="stage a Harbor dataset without uploading"
     )
+    space = actions.add_parser(
+        "space", help="stage a standalone OpenEnv Docker Space and client"
+    )
     load = actions.add_parser(
         "load", help="load an exact local or pinned Hub practice task"
     )
     load.add_argument("source", help="local dataset directory or Hub dataset ID")
     load.add_argument("--revision", help="full dataset commit SHA for a Hub download")
-    for action in (dataset, load):
+    for action in (dataset, space, load):
         action.add_argument(
             "--output", type=Path, required=True, help="new local directory"
         )

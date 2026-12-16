@@ -1,6 +1,36 @@
 # Hugging Face RL environments
 
-Use the [Hub RL environment format](https://huggingface.co/docs/hub/datasets-cards#declare-an-rl-environment-dataset) to share a task. Use [Hugging Face Datasets](training.md#hugging-face-datasets) to inspect private training transitions. These workflows use different files.
+Choose the format for the job. All three paths use training data only.
+
+| Goal | Format |
+| --- | --- |
+| Play a native environment with a small action space | [OpenEnv Docker Space](#build-an-openenv-space) |
+| Run a pinned task on Harbor | [Hub RL environment dataset](https://huggingface.co/docs/hub/datasets-cards#declare-an-rl-environment-dataset) |
+| Analyze private training transitions | [Hugging Face Datasets](training.md#hugging-face-datasets) |
+
+## Build an OpenEnv Space
+
+Use `openclaw-gym hf space` to stage a self-contained [OpenEnv](https://huggingface.co/docs/openenv/getting_started/environment-builder) package. It includes `openenv.yaml`, a Dockerfile, the Python server and client, and a three-action validation plan. The command reads the installed package. It does no network I/O and never uploads files.
+
+```sh
+python -m pip install '.[openenv]'
+openclaw-gym hf space --output runs/fruit-space
+openenv validate runs/fruit-space --level static --skip-build
+docker build -t openclaw-practice runs/fruit-space
+docker run --rm --init --cpus 2 --memory 4g -p 127.0.0.1:8000:8000 openclaw-practice
+```
+
+The build needs the Python and npm registries. It checks the OpenClaw package digest before installation. Use Docker for the native runtime. The image supplies Node, OpenClaw and the absolute task paths. It runs one non-root worker without access to the Docker socket.
+
+In another terminal, run `python runs/fruit-space/client.py`. The [client](../src/openclaw_gym/space_assets/client.py) reads the fruit list through OpenClaw, counts matching lines and sends an integer. OpenClaw writes the answer. The original grader decides the reward. Expect `reward 1.0`.
+
+To load a trusted Space after a separate Hub deployment, set `SPACE` to its `OWNER/NAME`. This command uses `GenericEnvClient.from_env` to pull and start its Docker image locally.
+
+```sh
+python runs/fruit-space/client.py --space "$SPACE"
+```
+
+Each episode uses private temporary state. The Space accepts only `read`, `write` with a count, and `finish`. For full Responses actions and persistent private traces, use the [OpenEnv worker on Harbor](training.md#hugging-face-openenv). Keep all benchmark tasks and results out of both training paths.
 
 ## Build the practice dataset
 
@@ -46,4 +76,4 @@ openclaw-gym run runs/fruit-local/practice.json \
 openclaw-gym replay runs/hf-episode/0001.json
 ```
 
-Expect a grade of 1, three decisions and confirmed project cleanup. An uncertain result needs [worker reconciliation](runtime.md#check-shutdown).
+Expect a grade of 1, three decisions and a clean project shutdown. An uncertain result needs [worker reconciliation](runtime.md#check-shutdown).
