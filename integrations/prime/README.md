@@ -57,7 +57,7 @@ In the saved Verifiers trace, use each call's `node` to find the sampled assista
 
 The offline train test uses a tiny tokenizer and a simulated sampler. It runs Verifiers' real renderer, interceptor, two-turn tool exchange and scorer. It requires no GPU or model download.
 
-## Verify both records
+## Check both records
 
 - Inspect the saved Verifiers trace. Require a successful, undropped trace with a `harbor` score. A grade of zero is valid. A failed reset, missing usage, changed attempt or ungraded termination must have no Harbor reward. The command exit status alone does not establish success.
 - Join `trace.info["gym_attempt"]` to `$RUN/<attempt>/trace.json`. Use `openclaw-gym replay` in the worker environment. Check response IDs, per-call usage, original grade and cleanup. For input totals, sum `prompt_tokens` and `cached_input_tokens` per call when available. Verifiers counts new context separately in `num_input_tokens`. Keep both sets of files private.

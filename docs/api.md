@@ -75,11 +75,13 @@ Use a trusted Docker worker with Compose v2. Supply the [practice package](../RE
 import asyncio
 import openclaw_gym as gym
 
-result = asyncio.run(gym.run(
-    gym.Manifest.practice(),
-    package="openclaw-2026.11.5.tgz",
-    output="runs/python",
-))
+result = asyncio.run(
+    gym.run(
+        gym.Manifest.practice(),
+        package="openclaw-2026.11.5.tgz",
+        output="runs/python",
+    )
+)
 for trace in result.traces():
     print(trace.trial_id, trace.final.reward, trace.outcome.status)
 if not result.ok:
@@ -96,7 +98,7 @@ The built-in `gym.practice` handles only the fruit-count fixture. Pass `policy=`
 
 For a gateway, pass a `gym.ResponsesPolicy(endpoint, token)` object directly. Gym uses the object to enable receipt checks and incremental transport. A wrapper function loses that identity. For multiple trials, supply a mapping from each trial ID to its own policy. The runner checks the keys before starting Harbor.
 
-The Python API accepts explicit host tokens. Only the CLI reads the numbered token variables. Keep credentials out of plans, agent environments and traces. Follow the [gateway and budgeting rules](../README.md#connect-a-host-policy).
+The Python API accepts explicit host tokens. Only the CLI reads the numbered token variables. Keep credentials out of plans, agent environments and traces. Follow the [gateway and budgeting rules](runtime.md#connect-a-host-policy).
 
 ## Step one episode
 
