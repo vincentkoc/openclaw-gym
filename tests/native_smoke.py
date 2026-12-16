@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 
 from openclaw_gym.manifest import Manifest
 from openclaw_gym.policy import BRIDGE, EVENTS, as_stream, launch, practice
+from openclaw_gym.timing import read_events
 
 
 async def smoke(package_root: Path, root: Path, plan: Manifest) -> None:
@@ -57,12 +58,9 @@ async def smoke(package_root: Path, root: Path, plan: Manifest) -> None:
     assert (workspace / "out/count.txt").read_text() == "2\n"
     envelope = json.loads((root / "openclaw.txt").read_bytes())
     assert envelope["meta"]["agentMeta"]["agentHarnessId"] == "openclaw"
-    events = [json.loads(line) for line in (root / EVENTS).read_bytes().splitlines()]
-    calls = [
-        e["data"]["name"]
-        for e in events
-        if e["source"] == "runtime" and e["type"] == "tool.call"
-    ]
+    evidence = await asyncio.to_thread(read_events, root / EVENTS)
+    assert evidence.response_ids == ("resp_read", "resp_write", "resp_finish")
+    calls = [tool.name for tool in evidence.tools]
     assert calls == ["read", "write"]
     print("Native OpenClaw smoke passed", runtime, calls)
 
