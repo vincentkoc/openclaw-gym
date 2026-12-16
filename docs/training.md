@@ -93,3 +93,7 @@ Expect `1.0 graded` and a private `runs/openenv/<attempt>/trace.json`. Stop the 
 The worker returns the full Responses request and accepts a completed Responses object. Check `terminated`, `truncated` and `outcome` in the observation. OpenEnv retains a null reward for a failed attempt, including a failure on reset. Reset and disconnect close the previous attempt. If a connection is lost, verify the saved trace and the exact project cleanup before another attempt. Treat an absent trace as an unknown result.
 
 For local Python use, wrap a training episode in `OpenClawEnvironment(episode)` from `openclaw_gym.openenv`. Call `reset()`, then `step(OpenClawAction(response=reply))`, and always `close()`. The server uses OpenEnv's session executor for these blocking calls.
+
+## Prime Intellect Verifiers
+
+Run one training plan through the [Verifiers taskset and harness](../integrations/prime/README.md) from a separate Python environment on the same host. The plugin uses the OpenEnv worker above. Verifiers records the policy calls and the original Harbor reward. Use the attempt in the worker metadata to join both traces.

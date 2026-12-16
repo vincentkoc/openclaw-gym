@@ -70,6 +70,7 @@ def test_openenv_failure_has_no_grade_and_keeps_trace(tmp_path):
     trace = Trace.load(driver.private / "trace.json")
     assert trace.outcome.status == "setup_failed"
     assert result.outcome == trace.outcome.model_dump()
+    assert result.metadata["attempt"] == trace.attempt
     env.close()
 
 

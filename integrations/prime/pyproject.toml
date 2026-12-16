@@ -1,0 +1,18 @@
+[project]
+name = "openclaw-gym-prime"
+version = "0.1.0"
+description = "Prime Intellect Verifiers taskset and harness for OpenClaw Gym"
+requires-python = ">=3.12"
+dependencies = [
+    "verifiers==0.5.1",
+    "openenv>=1,<2",
+    "httpx>=0.28,<1",
+    "pydantic>=2.14,<3",
+]
+
+[dependency-groups]
+dev = ["pytest>=9,<10", "aiohttp>=3.12,<4"]
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"

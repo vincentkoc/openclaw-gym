@@ -52,6 +52,9 @@ class OpenClawEnvironment(Environment[OpenClawAction, OpenClawObservation, State
 
     def _observation(self, frame: Frame) -> OpenClawObservation:
         episode = self._session.episode
+        metadata = {"manifest": episode.plan.digest, "trial": episode.trial.id}
+        if isinstance(episode.driver, HarborDriver):
+            metadata["attempt"] = episode.driver.private.name
         return OpenClawObservation(
             request=frame.observation,
             terminated=frame.terminated,
@@ -59,7 +62,7 @@ class OpenClawEnvironment(Environment[OpenClawAction, OpenClawObservation, State
             done=frame.terminated or frame.truncated,
             reward=frame.reward,
             outcome=frame.info.model_dump() if frame.info else None,
-            metadata={"manifest": episode.plan.digest, "trial": episode.trial.id},
+            metadata=metadata,
         )
 
     def reset(
