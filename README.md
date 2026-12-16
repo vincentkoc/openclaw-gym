@@ -27,9 +27,11 @@ Harbor's packager hashes the instruction, environment and verifier. The manifest
 - Keep held-out benchmarks in separate `evaluation` plans. Registry tasks use an immutable Harbor package digest. Validation lists their IDs as pending. Add `--resolve-tasks` to fetch and rehash the pinned packages before starting a trial. See [Check a matched evaluation](docs/evaluation.md). Validation alone does not run a task or establish the image, provider snapshot, or billing.
 - Never adjust a grader to improve a score. Use fresh output directories and keep raw logs private.
 
-For development, install with `python -m pip install --group dev .` using pip 25.1 or newer. Run `ruff format --check .`, `ruff check .`, `ty check`, and `python -m pytest -q`.
+For development, install with `python -m pip install --group dev '.[gymnasium]'` using pip 25.1 or newer. Run `ruff format --check .`, `ruff check .`, `ty check`, and `python -m pytest -q`.
 
 ## Step a policy
+
+For the synchronous Gymnasium interface, see [Train on OpenClaw decisions](docs/training.md).
 
 `Episode` is an async, single-consumer interface. A driver runs one attempt, offers each native Responses request through `await decide(request)`, and returns the grader's `Outcome`. A policy supplies a completed Responses object containing the model, output items and any observed usage. The agent executes tool calls between decisions. A trainer can consume the same five fields at reset and after every action.
 
