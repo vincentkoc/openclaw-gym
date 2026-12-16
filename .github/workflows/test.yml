@@ -27,7 +27,8 @@ jobs:
         run: |
           client="$RUNNER_TEMP/verifiers"
           python -m venv "$client"
-          "$client/bin/python" -m pip install --group dev .
+          # The venv's bundled pip can predate dependency groups.
+          python -m pip --python "$client/bin/python" install --group dev .
           "$client/bin/python" -m pip check
           ty check --python "$client" .
           "$client/bin/python" -m pytest -q
