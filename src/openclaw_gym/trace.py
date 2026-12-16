@@ -19,7 +19,7 @@ from openclaw_gym.episode import (
     prepare_request,
 )
 from openclaw_gym.manifest import Digest, Manifest, Name, Record, Resources, TrialSpec
-from openclaw_gym.timing import Evidence, read_events
+from openclaw_gym.timing import Evidence, ExportStatus, family_events, read_events
 
 
 def _create(path: Path):
@@ -56,6 +56,9 @@ class Trace(Record):
     ]
     elapsed_ms: NonNegativeInt
     native: Evidence | None = None
+    family_export: ExportStatus | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     turns: tuple[Turn, ...]
     outcome: Outcome
 
@@ -70,6 +73,13 @@ class Trace(Record):
     def check_trace(self) -> Self:
         if self.manifest.digest != self.manifest_digest:
             raise ValueError("trace manifest digest mismatch")
+        if self.manifest.evaluation:
+            if not self.family_export or (self.family_export == "complete") != (
+                self.native is not None
+            ):
+                raise ValueError("inconsistent family export evidence")
+        elif self.family_export:
+            raise ValueError("family export requires Terminal-Bench mode")
         graded = self.outcome.status == "graded"
         reward_key = self.spec.task.reward_key
         if graded and (
@@ -127,7 +137,15 @@ class Trace(Record):
                     seconds = (timing.finished_at - timing.started_at).total_seconds()
                     if seconds >= 0:
                         phases[name] = round(seconds * 1000)
-        events = driver.private / "events.jsonl"
+        metadata = (
+            result.agent_result.metadata if result and result.agent_result else None
+        )
+        export_status = None
+        if env.plan.evaluation:
+            export_status, native = family_events(driver.agent_logs, metadata)
+        else:
+            events = driver.private / "events.jsonl"
+            native = read_events(events) if events.is_file() else None
         return cls(
             schema_version="openclaw-gym/trace-v1",
             manifest=env.plan,
@@ -135,9 +153,7 @@ class Trace(Record):
             trial_id=env.trial.id,
             attempt=driver.private.name,
             harbor_trial_id=result.id if result else None,
-            agent_metadata=result.agent_result.metadata
-            if result and result.agent_result
-            else None,
+            agent_metadata=metadata,
             environments=tuple(
                 Environment.model_validate(item, from_attributes=True)
                 for item in driver.runtimes
@@ -145,7 +161,8 @@ class Trace(Record):
             started_at=result.started_at if result else None,
             phase_ms=phases,
             elapsed_ms=env.elapsed_ms,
-            native=read_events(events) if events.is_file() else None,
+            native=native,
+            family_export=export_status,
             turns=tuple(env.turns),
             outcome=env.outcome,
         )
@@ -166,7 +183,7 @@ class Trace(Record):
     def summary(self) -> dict[str, Any]:
         """Only allowlisted identifiers, measurements and status reach stdout."""
         end = self.outcome.frame(self.spec.task.reward_key)
-        return {
+        summary = {
             "manifest": self.manifest_digest,
             "trial": self.trial_id,
             "attempt": self.attempt,
@@ -187,6 +204,16 @@ class Trace(Record):
             "native": self.native.summary(self.turns) if self.native else None,
             "accounting": accounting(self.manifest, self.turns),
         }
+        if self.manifest.evaluation:
+            summary.update(
+                evaluation=self.manifest.evaluation.model_dump(),
+                family_export=self.family_export,
+                fast_served=bool(self.turns)
+                and all(
+                    (t.response or {}).get("service_tier") == "fast" for t in self.turns
+                ),
+            )
+        return summary
 
     def transitions(self) -> Iterator[dict[str, Any]]:
         """One row per submitted response, including an interrupted final transition."""

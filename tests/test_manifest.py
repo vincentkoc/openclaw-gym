@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from openclaw_gym.manifest import PRACTICE, Manifest
+from openclaw_gym.manifest import PRACTICE, REFERENCE_EXPORTER, Manifest
 
 EXAMPLE = Path("examples/practice.json")
 
@@ -88,13 +88,23 @@ def test_checks_task_resources_and_verifier_bytes(tmp_path):
         plan.check_inputs(tmp_path)
 
 
-def test_checks_both_digest_and_build_metadata(tmp_path):
-    package = Manifest.model_validate_json(EXAMPLE.read_bytes()).openclaw
+@pytest.mark.parametrize(
+    ("package", "name", "build"),
+    [
+        (
+            Manifest.model_validate_json(EXAMPLE.read_bytes()).openclaw,
+            "openclaw",
+            "build-info",
+        ),
+        (REFERENCE_EXPORTER, "@openclaw/openclaw-atif", "benchmark-build"),
+    ],
+)
+def test_checks_both_digest_and_build_metadata(tmp_path, package, name, build):
     path = tmp_path / "agent.tgz"
     with tarfile.open(path, "w:gz") as archive:
         for file, extra in (
-            ("package.json", {"name": "openclaw"}),
-            ("dist/build-info.json", {"commit": package.commit}),
+            ("package.json", {"name": name}),
+            (f"dist/{build}.json", {"commit": package.commit}),
         ):
             payload = json.dumps(dict(extra, version=package.version)).encode()
             info = tarfile.TarInfo("package/" + file)

@@ -6,16 +6,19 @@ from collections import Counter, defaultdict
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple
 
+from harbor.models.trajectories import Trajectory
+from harbor.utils.path_safety import validate_output_path
 from pydantic import AwareDatetime, NonNegativeInt
 
 from openclaw_gym.accounting import Turn
-from openclaw_gym.manifest import Digest, Record
+from openclaw_gym.manifest import REFERENCE_EXPORTER, Digest, Record
 
 type Scope = tuple[str, str, str]  # trace, session, run
 type Key = tuple[Scope, str, str]  # scope, tool call ID, name
 type Process = tuple[Scope, str]
+type ExportStatus = Literal["complete", "partial", "unavailable"]
 
 
 class _Result(NamedTuple):
@@ -89,6 +92,67 @@ def _object(value: object) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise TypeError("expected event object")
     return value
+
+
+def family_events(
+    logs: Path | None, metadata: dict[str, Any] | None
+) -> tuple[ExportStatus, Evidence | None]:
+    """Check the ATIF receipt and use its retained root bundle for the normal timing join."""
+    if logs is None or not metadata:
+        return "unavailable", None
+
+    def checked(path: Path) -> Path:
+        validate_output_path(path, logs)
+        if not path.is_file():
+            raise ValueError("missing export file")
+        return path
+
+    try:
+        run = metadata["runtime"]["family"]
+        receipt = json.loads(checked(logs / "atif/receipt.json").read_bytes())
+        raw = checked(logs / "atif/trajectory.json").read_bytes()
+        trajectory = Trajectory.model_validate_json(raw)
+        root = receipt["root"]
+        session = _field(run, "session")
+        if (
+            run["commit"] != REFERENCE_EXPORTER.commit
+            or run["version"] != REFERENCE_EXPORTER.version
+            or receipt["schema"] != "openclaw-atif-receipt-v1"
+            or root["sessionKey"] != session
+            or _field(root, "sessionId") != trajectory.session_id
+            or _field(root, "trajectoryId") != trajectory.trajectory_id
+            or receipt["output"]["trajectorySha256"] != hashlib.sha256(raw).hexdigest()
+        ):
+            raise ValueError("mismatched family export")
+        if receipt["status"] == "partial" and run["exitCode"] == 2:
+            return "partial", None
+        if receipt["status"] != "complete" or run["exitCode"] != 0:
+            raise ValueError("unsuccessful export")
+        # A capture can contain multiple attempts. Only the exporter's graph
+        # identifies the selected generation. Never pick a session by glob order.
+        (graph_file,) = (logs / "atif-source").glob(".openclaw-atif-*/graph.json")
+        graph = json.loads(checked(graph_file).read_bytes())
+        if (
+            graph["schema"] != "openclaw-atif-bundle-graph-v1"
+            or graph["rootKey"] != session
+        ):
+            raise ValueError("wrong capture root")
+        (node,) = (n for n in graph["nodes"] if n["sessionKey"] == session)
+        (source,) = (n for n in receipt["nodes"] if n["sessionKey"] == session)
+        relative = Path(node["bundleDir"])
+        if (
+            relative.is_absolute()
+            or ".." in relative.parts
+            or source["sessionId"] != trajectory.session_id
+        ):
+            raise ValueError("invalid bundle reference")
+        events = read_events(checked(graph_file.parent / relative / "events.jsonl"))
+        if events.digest != "sha256:" + source["sourceHashes"]["events.jsonl"]:
+            raise ValueError("mismatched root event stream")
+        return "complete", events
+    except (KeyError, ValueError, OSError, RuntimeError, TypeError):
+        # A missing or damaged export affects evidence, never the grader result.
+        return "unavailable", None
 
 
 def read_events(path: Path) -> Evidence:
