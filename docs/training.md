@@ -37,3 +37,23 @@ Expect `1.0 graded`. The environment also accepts direct construction via `OpenC
 - Each step covers one model response. The custom spaces hold variable-length dictionaries, including tool calls and native context. They do not support numeric flattening or vector batching. Sampling an action returns a synthetic final message for API checks. Seeding controls Gymnasium randomness. Harbor, OpenClaw and the policy can be nondeterministic.
 - An empty observation marks the end. A grade of zero is a valid termination. Gymnasium needs a numeric reward, so a truncation uses `0.0` with `info["reward_known"] == False`. Filter these transitions. The episode and trace retain the unknown reward.
 - A failure before the first decision raises `gymnasium.error.Error` on reset. Inspect `episode.outcome`. Episode deadlines keep running while the policy computes. Use the async rollout API for cancellation of an in-flight policy call.
+
+## Hugging Face Datasets
+
+Install with `python -m pip install '.[huggingface]'`. After the [practice run](../README.md#run-the-secretless-example), create a local dataset in a new directory and reopen it offline.
+
+```sh
+openclaw-gym export runs/demo/0001.json --format huggingface --output runs/demo/dataset
+```
+
+```python
+from datasets import load_from_disk
+
+rows = load_from_disk("runs/demo/dataset")
+assert list(rows["reward"]) == [0.0, 0.0, 1.0]
+assert rows[2]["terminated"] and rows[2]["episode"]["outcome"]["reward_valid"]
+```
+
+For several traces, use `as_dataset(traces)` or `save_dataset(traces, path)` from `openclaw_gym.huggingface`. Pass an ordered iterable of `Trace` objects and a fresh local `Path`. Both functions materialize the batch in memory. Keep larger collections in bounded batches. The CLI and Python writer create an owner-only directory. Nothing is pushed to the Hub.
+
+Each row is a [training transition](../README.md#replay-and-export). Hugging Face's `Json` columns preserve different native request, response and tool shapes. `episode` is null until the final transition. Usage and rewards remain nullable. Check `truncated` and the final outcome before training. A trace with no submitted decisions contributes no rows. Empty batches and any batch containing evaluation data are rejected before writing.

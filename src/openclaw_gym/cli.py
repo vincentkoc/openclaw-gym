@@ -66,7 +66,19 @@ def _dispatch(args: argparse.Namespace) -> int:
         return 0
     if args.command == "export":
         trace = Trace.load(args.trace)
-        print(json.dumps({"transitions": trace.export(args.output)}))
+        if args.format == "huggingface":
+            try:
+                from openclaw_gym.huggingface import save_dataset
+            except ModuleNotFoundError as exc:
+                if exc.name != "datasets":
+                    raise
+                raise ValueError(
+                    "install openclaw-gym[huggingface] to export a Dataset"
+                ) from None
+            count = save_dataset([trace], args.output)
+        else:
+            count = trace.export(args.output)
+        print(json.dumps({"transitions": count}))
         return 0
 
     plan = Manifest.model_validate_json(args.manifest.read_bytes())
@@ -145,7 +157,13 @@ def main() -> None:
     export = commands.add_parser("export", help="write private training transitions")
     for command in (replay, export):
         command.add_argument("trace", type=Path)
-    export.add_argument("--output", type=Path, required=True, help="new JSONL file")
+    export.add_argument("--format", choices=("jsonl", "huggingface"), default="jsonl")
+    export.add_argument(
+        "--output",
+        type=Path,
+        required=True,
+        help="new JSONL file or local dataset directory",
+    )
 
     args = parser.parse_args()
     try:
