@@ -49,7 +49,9 @@ async def rollout(plan, driver, policy):
         return reward, terminated, truncated, info
 ```
 
-A valid grade terminates the episode, even when the score is zero. A setup failure, interruption, invalid reply, missing score or exhausted budget truncates it with an unknown reward. Any raw grade remains available in `info.rewards`. Reset and context exit wait for the previous driver to clean up. Keep `env.turns` private. These snapshots include the full model inputs and outputs.
+A valid grade after a completed decision terminates the episode, even when the score is zero. A setup failure, interruption, missing decision, invalid reply, missing score or exhausted budget truncates it with an unknown reward. Any raw grade remains available in `info.rewards`.
+
+Reset and context exit wait for Harbor shutdown. If any project has unconfirmed cleanup, reset raises before replacing the previous attempt. Capture its trace and reconcile the exact projects on the worker before starting a fresh run. Keep `env.turns` private. These snapshots include the full model inputs and outputs.
 
 The loop reserves the declared input allowance and capped output before yielding each request. Complete usage releases unused tokens. Unknown usage consumes the full reservation. Input is checked against reported usage after a response. Set the input allowance to the maximum the model can accept and enforce provider quotas at the endpoint. `accounting(plan, env.turns)` in `openclaw_gym.accounting` reports coverage and separates observed price estimates from cumulative reservation ceilings. It has no invoice source.
 
@@ -140,4 +142,4 @@ After exiting `async with Episode(...)` and before resetting, call `Trace.captur
 
 For training plans, iterate `trace.transitions()`, call `trace.export(path)` for private JSONL, or [export a Hugging Face Dataset](docs/training.md#hugging-face-datasets). Each `openclaw-gym/transition-v1` row contains the observation, submitted Responses action, next observation, reward, termination flags, timing, usage and attempt identity. The last row carries episode provenance, tool clocks and outcome. When a policy is interrupted, the last submitted action can have both a next observation and a truncation with unknown reward. An unanswered observation never creates an action. An episode with no submitted actions has no rows. Filter truncated or invalid actions according to your learner's needs. Evaluation export is disabled.
 
-Trace and export files require fresh paths and are created with owner-only access. Keep them, task outputs and Harbor logs private. A trace is a local record of a trusted run. Its manifest digest does not authenticate the results.
+Replay frames and training rows are independent snapshots. A learner can transform a nested tool argument or next observation without changing the next row or the recorded trace. Trace and export files require fresh paths and are created with owner-only access. Keep them, task outputs and Harbor logs private. A trace is a local record of a trusted run. Its manifest digest does not authenticate the results.

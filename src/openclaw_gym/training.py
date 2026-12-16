@@ -35,10 +35,8 @@ class TrainingSession:
 
     def _check_cleanup(self) -> None:
         driver = self.episode.driver
-        if isinstance(driver, HarborDriver) and any(
-            record.project_removed is not True for record in driver.runtimes
-        ):
-            raise RuntimeError("Harbor cleanup unconfirmed, reconcile before reset")
+        if isinstance(driver, HarborDriver):
+            driver.require_cleanup()
 
     def close(self) -> None:
         if self._portal is not None:

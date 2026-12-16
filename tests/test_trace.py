@@ -95,6 +95,38 @@ def test_closing_a_partial_exchange_exports_no_invented_action(tmp_path):
     assert trace.export(tmp_path / "partial.jsonl") == 1
 
 
+def test_training_consumers_cannot_rewrite_the_next_row_or_replayed_grade():
+    trace = example()
+    before = trace.model_dump_json()
+    first, second = trace.transitions()
+    first["observation"]["input"].clear()
+    first["action"]["output"].append({"type": "message"})
+    first["next_observation"]["input"].clear()
+    second["episode"]["summary"]["phase_ms"]["verifier"] = 999
+    end = list(trace.replay())[-1]
+    assert end.info and end.info.rewards
+    end.info.rewards["reward"] = 42
+    assert second["observation"]["input"]
+    assert trace.model_dump_json() == before
+    assert list(trace.replay())[-1].reward == 0
+
+
+def test_grade_without_a_decision_stays_replayable_and_unscored(tmp_path):
+    class Empty(HarborDriver):
+        async def __call__(self, decide):
+            self.private = tmp_path / "attempt"
+            return Outcome(status="graded", rewards={"reward": 1}, reward_valid=True)
+
+    driver = Empty(PLAN, PLAN.trials[0], tmp_path, tmp_path)
+    env = Episode(PLAN, PLAN.trials[0], driver)
+    end = asyncio.run(env.reset())
+    assert end.truncated and not end.terminated and end.reward is None
+    assert end.info and end.info.rewards == {"reward": 1}
+    trace = Trace.capture(env)
+    assert list(trace.replay()) == [end]
+    assert list(trace.transitions()) == []
+
+
 def test_real_setup_failure_has_replay_but_no_training_rows(tmp_path):
     driver = HarborDriver(PLAN, PLAN.trials[0], tmp_path / "missing", tmp_path / "runs")
     env = Episode(PLAN, PLAN.trials[0], driver)

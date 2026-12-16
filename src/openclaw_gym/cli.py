@@ -56,7 +56,7 @@ async def _run(
                     file=report,
                     flush=True,
                 )
-        if any(runtime.project_removed is not True for runtime in driver.runtimes):
+        if not driver.cleanup_confirmed:
             return 1  # Do not allocate the next trial with outstanding cleanup.
         if frame.truncated:
             if args.gateway or (frame.info and frame.info.status == "policy_failed"):
