@@ -1,10 +1,13 @@
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
+from harbor.publisher.packager import Packager
+
 from openclaw_gym.accounting import Turn
 from openclaw_gym.episode import Outcome
-from openclaw_gym.manifest import Manifest
+from openclaw_gym.manifest import PRACTICE, Manifest
 from openclaw_gym.trace import Trace
 
 EXAMPLE = Path("examples/practice.json")
@@ -95,3 +98,48 @@ def test_an_evaluation_model_cannot_be_silently_replaced_by_fixture(tmp_path):
         == 2
     )
     assert not out.exists()
+
+
+def test_resolve_registry_uses_harbor_cache_and_rehashes_task(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    source = shutil.copytree(PRACTICE, tmp_path / "source")
+    config = source / "task.toml"
+    name = "example/synthetic"
+    config.write_text(
+        config.read_text()
+        .replace("openclaw-gym/fruit-count", name)
+        .replace("[verifier]", '[verifier]\nenvironment_mode = "separate"')
+        + "\n[verifier.environment]\ncpus=1\nmemory_mb=4096\nstorage_mb=10240\ngpus=0\n"
+    )
+    digest, _ = Packager.compute_content_hash(source)
+    cache = tmp_path / ".cache/harbor/tasks/packages" / name / digest
+    cache.parent.mkdir(parents=True)
+    source.rename(cache)
+    data = json.loads(EXAMPLE.read_text())
+    data["split"] = "evaluation"
+    data["model"].update(provider="local", resolved=None)
+    data["trials"][0]["task"].update(
+        source="registry", name=name, digest="sha256:" + digest
+    )
+    data["trials"].append(dict(data["trials"][0], id="repeat"))
+    file = tmp_path / "plan.json"
+    file.write_text(json.dumps(data))
+    checked = cli("validate", file)
+    assert checked.returncode == 0
+    assert json.loads(checked.stdout)["pending_registry_tasks"] == [
+        "practice-1",
+        "repeat",
+    ]
+    checked = cli("validate", file, "--resolve-tasks")
+    assert checked.returncode == 0, checked.stderr
+    result = json.loads(checked.stdout)
+    assert not result["pending_registry_tasks"]
+    assert [
+        (row["trial"], row["digest"], row["verifier_resources"]["cpus"])
+        for row in result["resolved_registry_tasks"]
+    ] == [("practice-1", "sha256:" + digest, 1), ("repeat", "sha256:" + digest, 1)]
+    assert str(tmp_path) not in checked.stdout
+    (cache / "instruction.md").write_text("changed")
+    rejected = cli("validate", file, "--resolve-tasks")
+    assert rejected.returncode == 2 and "digest mismatch" in rejected.stderr
+    assert not rejected.stdout

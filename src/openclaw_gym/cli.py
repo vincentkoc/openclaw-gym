@@ -74,15 +74,21 @@ def _dispatch(args: argparse.Namespace) -> int:
     if args.command == "validate":
         if args.package:
             plan.openclaw.verify(args.package)
+        pending = [t.id for t in plan.trials if t.task.source == "registry"]
+        resolved = []
+        if args.resolve_tasks and pending:
+            from openclaw_gym.harbor import resolve_registry
+
+            resolved = asyncio.run(resolve_registry(plan))
+            pending = []
         print(
             json.dumps(
                 {
                     "manifest": plan.digest,
                     "order": [trial.id for trial in plan.trials],
                     "package_checked": args.package is not None,
-                    "pending_registry_tasks": [
-                        t.id for t in plan.trials if t.task.source == "registry"
-                    ],
+                    "pending_registry_tasks": pending,
+                    "resolved_registry_tasks": resolved,
                 }
             )
         )
@@ -123,6 +129,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="openclaw-gym")
     commands = parser.add_subparsers(dest="command", required=True)
     validate = commands.add_parser("validate", help="check a pinned trial plan")
+    validate.add_argument(
+        "--resolve-tasks",
+        action="store_true",
+        help="fetch and verify pinned registry tasks without starting a trial",
+    )
     run = commands.add_parser("run", help="run a serial Harbor plan")
     for command in (validate, run):
         command.add_argument("manifest", type=Path)

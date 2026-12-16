@@ -5,6 +5,7 @@ import tarfile
 from pathlib import Path
 from uuid import uuid4
 
+from harbor.models.task.task import Task
 from harbor.models.trial.config import (
     AgentConfig,
     EnvironmentConfig,
@@ -12,12 +13,13 @@ from harbor.models.trial.config import (
     TrialConfig,
 )
 from harbor.models.trial.result import TrialResult
+from harbor.tasks.client import TaskClient
 from harbor.trial.hooks import TrialEvent, TrialHookEvent
 from harbor.trial.trial import Trial
 
 from openclaw_gym.agent import PolicyAgent
 from openclaw_gym.episode import Decide, Outcome, Status
-from openclaw_gym.manifest import Manifest, TaskRef, TrialSpec
+from openclaw_gym.manifest import Manifest, Resources, TaskRef, TrialSpec
 from openclaw_gym.runtime import Runtime, observe
 
 
@@ -25,6 +27,38 @@ def task_config(task: TaskRef, tasks_dir: Path | None) -> TaskConfig:
     if task.source == "registry":
         return TaskConfig(name=task.name, ref=task.digest)
     return TaskConfig(path=task.path(tasks_dir))
+
+
+async def resolve_registry(plan: Manifest) -> list[dict[str, object]]:
+    """Check pinned registry content before allocating any environments."""
+    client = TaskClient()
+    verified: dict[TaskRef, Resources | None] = {}
+    rows: list[dict[str, object]] = []
+    for spec in plan.trials:
+        ref = spec.task
+        if ref.source != "registry":
+            continue
+        if ref not in verified:
+            task_id = task_config(ref, None).get_task_id()
+            try:
+                batch = await client.download_tasks(task_ids=[task_id])
+            except (ExceptionGroup, OSError, ValueError, RuntimeError) as exc:
+                raise ValueError(
+                    f"Harbor could not resolve trial {spec.id} ({type(exc).__name__})"
+                ) from None
+            # A directory under a digest in the cache still needs a content check.
+            task = Task(batch.results[0].path)
+            verified[ref] = await asyncio.to_thread(ref.verify, task)
+        verifier = verified[ref]
+        rows.append(
+            {
+                "trial": spec.id,
+                "digest": ref.digest,
+                "agent_resources": ref.resources.model_dump(),
+                "verifier_resources": verifier.model_dump() if verifier else None,
+            }
+        )
+    return rows
 
 
 def outcome(result: TrialResult, agent_error: bool) -> Outcome:

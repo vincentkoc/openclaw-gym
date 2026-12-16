@@ -133,7 +133,7 @@ class TaskRef(Record):
             return (tasks_dir / self.name).resolve()
         raise ValueError("local task requires --tasks-dir")
 
-    def verify(self, task: Task) -> None:
+    def verify(self, task: Task) -> Resources | None:
         digest, _ = Packager.compute_content_hash(task.task_dir)
         if task.name != self.name or f"sha256:{digest}" != self.digest:
             raise ValueError("Harbor task name or digest mismatch")
@@ -142,8 +142,7 @@ class TaskRef(Record):
         if Resources.declared(task.config.environment) != self.resources:
             raise ValueError("Harbor task resource mismatch")
         verifier = resolve_effective_verifier_env_config(task.config, None)
-        if verifier is not None:
-            Resources.declared(verifier)  # Also require bounded CPU-only verification.
+        return Resources.declared(verifier) if verifier is not None else None
 
 
 class TrialSpec(Record):
