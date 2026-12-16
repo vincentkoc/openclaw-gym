@@ -1,0 +1,28 @@
+[project]
+name = "openclaw-gym-practice"
+version = "0.1.0"
+description = "Run the OpenClaw fruit-count task as a self-contained OpenEnv Space"
+requires-python = ">=3.12"
+dependencies = [
+    "harbor==0.27.0",
+    "httpx>=0.28,<1",
+    "pydantic>=2.14,<3",
+    "anyio>=4,<5",
+    "openenv==1.0.0",
+    "fastapi>=0.115,<1",
+    "uvicorn>=0.24,<1",
+]
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project.scripts]
+server = "openclaw_practice.server.app:main"
+
+[tool.setuptools]
+packages = ["openclaw_practice", "openclaw_practice.server", "openclaw_gym"]
+package-dir = { openclaw_practice = "." }
+
+[tool.setuptools.package-data]
+openclaw_gym = ["bridge.mjs", "practice.json", "practice/*", "practice/*/*"]

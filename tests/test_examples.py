@@ -1,9 +1,7 @@
 """Run the documented examples without allocating a container or calling a model."""
 
-import asyncio
 import runpy
 import shutil
-import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -75,37 +73,15 @@ def test_gymnasium_example_keeps_zero_grade(
 
 
 def test_openenv_client_example_uses_the_worker_session(
-    tmp_path, monkeypatch, local_driver, capsys
+    tmp_path, monkeypatch, local_driver, capsys, on_loopback
 ):
-    import uvicorn
-
     from openclaw_gym.openenv import create_app
 
     episode = gym.make(gym.Manifest.practice(), package="unused", output=tmp_path)
-    server = uvicorn.Server(uvicorn.Config(create_app(episode), log_level="error"))
-
-    async def serve():
-        with socket.create_server(("127.0.0.1", 0)) as sock:
-            task = asyncio.create_task(server.serve(sockets=[sock]))
-            try:
-                async with asyncio.timeout(15):
-                    while not server.started:
-                        if task.done():
-                            task.result()
-                            pytest.fail("OpenEnv worker stopped before startup")
-                        await asyncio.sleep(0.01)
-                    await asyncio.to_thread(
-                        example,
-                        monkeypatch,
-                        "openenv_client",
-                        "--port",
-                        sock.getsockname()[1],
-                    )
-            finally:
-                server.should_exit = True
-                await task
-
-    asyncio.run(serve())
+    on_loopback(
+        create_app(episode),
+        lambda port: example(monkeypatch, "openenv_client", "--port", port),
+    )
     assert "0.0 graded" in capsys.readouterr().out
     assert gym.Trace.load(tmp_path / episode.trial.id / "trace.json").final.reward == 0
 
