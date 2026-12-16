@@ -49,7 +49,7 @@ if (command === "setup") {
   writeFileSync(configPath, "{}");
   console.log(JSON.stringify({ args, baseUrl: process.env.OPENAI_BASE_URL }));
 } else if (command === "agent") {
-  assert.deepEqual(config.tools.deny, ["message", "group:web"]);
+  assert.deepEqual(config.tools.deny, ["message", "ask_user", "group:web"]);
   assert.deepEqual(provider.models, [{ id: "test-model", name: "test-model" }]);
   assert.equal(option("--model"), "openai/test-model");
   assert.equal(option("--agent"), "main");

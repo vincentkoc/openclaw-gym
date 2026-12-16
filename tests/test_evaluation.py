@@ -428,7 +428,7 @@ def staged_job(tmp_path, monkeypatch, writable, mode=MODE):
 
 @pytest.mark.parametrize("writable", [True, False])
 @pytest.mark.parametrize("mode", [MODE, TASK_NATIVE_MODE])
-def test_native_harbor_configuration_preserves_model_defaults_and_web_denial(
+def test_native_harbor_configuration_preserves_model_defaults_and_headless_denials(
     tmp_path, monkeypatch, writable, mode
 ):
     raw = evaluation()
@@ -437,7 +437,7 @@ def test_native_harbor_configuration_preserves_model_defaults_and_web_denial(
     job = staged_job(tmp_path, monkeypatch, writable, mode)
     assert job["evaluation"]["mode"] == mode
     config = job["config"]
-    assert config["tools"]["deny"] == ["message", "group:web"]
+    assert config["tools"]["deny"] == ["message", "ask_user", "group:web"]
     defaults = config["agents"]["defaults"]
     assert defaults["workspace"] == "."
     assert "model" not in defaults
