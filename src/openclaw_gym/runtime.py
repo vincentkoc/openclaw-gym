@@ -36,6 +36,7 @@ class Runtime:
 @dataclass
 class _Scope:
     records: list[Runtime]
+    terminal_bench: bool
     sources: dict[str, Path] = field(default_factory=dict)
 
 
@@ -44,7 +45,7 @@ _scope: ContextVar[_Scope] = ContextVar("harbor_trial")
 
 @contextmanager
 def observe(trial: Trial, plan: Manifest, records: list[Runtime]) -> Generator[None]:
-    scope = _Scope(records)
+    scope = _Scope(records, terminal_bench=plan.evaluation is not None)
     if plan.artifact_transfer:
         entries = with_convention_entry(
             [*trial.task.config.artifacts, *trial.config.artifacts],
@@ -147,8 +148,14 @@ class ObservedDocker(DockerEnvironment):
         return (result.stdout or "").strip()
 
     async def start(self, force_build: bool) -> None:
-        self.record = Runtime(self.session_id, Resources.declared(self.task_env_config))
-        _scope.get().records.append(self.record)
+        scope = _scope.get()
+        resources = Resources.declared(self.task_env_config)
+        if scope.terminal_bench and resources != resources.with_terminal_bench_limits():
+            raise RuntimeError(
+                "Harbor environment differs from the Terminal-Bench limits"
+            )
+        self.record = Runtime(self.session_id, resources)
+        scope.records.append(self.record)
         await super().start(force_build)
         running = await self._run_docker_compose_command(
             ["ps", "-q", "main"], timeout_sec=15

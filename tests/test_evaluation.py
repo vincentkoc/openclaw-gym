@@ -11,14 +11,20 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from harbor.agents.factory import AgentFactory
 from harbor.environments.base import ExecResult
+from harbor.environments.docker.docker import DockerEnvironment
 from harbor.models.agent.context import AgentContext
+from harbor.models.task.verifier_mode import resolve_verifier_environment_definition
+from harbor.models.trial.config import ResourceMode
+from harbor.publisher.packager import Packager
+from harbor.trial.trial import Trial
 from pydantic import ValidationError
 
 from openclaw_gym.agent import PolicyAgent
 from openclaw_gym.episode import Episode, Outcome, prepare_request
 from openclaw_gym.harbor import HarborDriver
-from openclaw_gym.manifest import Manifest
+from openclaw_gym.manifest import PRACTICE, Manifest, Resources
 from openclaw_gym.policy import BRIDGE, as_stream
+from openclaw_gym.runtime import ObservedDocker, observe
 from openclaw_gym.timing import family_events
 from openclaw_gym.trace import Trace
 
@@ -128,6 +134,96 @@ def test_explicit_frozen_mode_is_pinned_and_evaluation_only():
         raw["trials"][0]["task"]["resources"][field] = value
         with pytest.raises(ValidationError, match="frozen"):
             parse(raw)
+
+
+@pytest.mark.parametrize(
+    "transport", [None, "buffered-responses-to-sse", "incremental-sse"]
+)
+def test_harbor_limits_both_environments_only_in_the_frozen_profile(
+    tmp_path, monkeypatch, transport
+):
+    raw = evaluation()
+    if transport:
+        raw["evaluation"]["transport"] = transport
+    else:
+        del raw["evaluation"]
+    ref = raw["trials"][0]["task"]
+    task = shutil.copytree(PRACTICE, tmp_path / ref["name"])
+    config = task / "task.toml"
+    config.write_text(
+        config.read_text()
+        .replace("openclaw-gym/fruit-count", ref["name"])
+        .replace("[verifier]", '[verifier]\nenvironment_mode = "separate"')
+        + "\n[verifier.environment]\ncpus=1\nmemory_mb=2048\nstorage_mb=8192\ngpus=0\n"
+    )
+    digest, _ = Packager.compute_content_hash(task)
+    ref.update(source="local", digest="sha256:" + digest)
+    plan = parse(raw)
+    driver = HarborDriver(plan, plan.trials[0], tmp_path / "unused", tmp_path, tmp_path)
+    generated = driver.config()
+
+    # Exercise both native factory paths and the resource file Harbor would
+    # pass to Compose. Never start the environments or run a task.
+    start = ObservedDocker.start
+    monkeypatch.setattr(ObservedDocker, "start", AsyncMock())
+    monkeypatch.setattr(ObservedDocker, "stop", AsyncMock())
+    monkeypatch.setattr(
+        DockerEnvironment, "start", AsyncMock(side_effect=AssertionError)
+    )
+
+    async def limits(env):
+        assert isinstance(env, ObservedDocker)
+        try:
+            path = await env._write_resources_compose_file()
+            return json.loads(path.read_bytes())["services"]["main"]
+        finally:
+            env._cleanup_resources_compose_file()
+
+    async def exercise():
+        trial = await Trial.create(generated)
+        try:
+            definition = resolve_verifier_environment_definition(
+                trial.task.config, trial.task.paths, None
+            )
+            assert definition is not None
+            network = trial._network_plan(env_config=definition.config)
+            async with trial._separate_verifier_env(
+                definition, key="test", plan=network
+            ) as verifier:
+                agent = trial.agent_environment
+                assert await limits(agent) == {"cpus": 2, "mem_limit": "4096m"}
+                expected = (2, 4096) if transport else (1, 2048)
+                assert await limits(verifier) == {
+                    "cpus": expected[0],
+                    "mem_limit": f"{expected[1]}m",
+                }
+                actual = Resources.declared(verifier.task_env_config)
+                assert (actual.cpus, actual.memory_mb) == expected
+                assert actual.storage_mb == 8192 and actual.gpus == 0
+                if transport:
+                    # Simulate a lost override in the verifier's runtime copy.
+                    assert isinstance(verifier, ObservedDocker)
+                    verifier.task_env_config.cpus = 1
+                    with (
+                        observe(trial, plan, driver.runtimes),
+                        pytest.raises(RuntimeError, match="Terminal-Bench limits"),
+                    ):
+                        await start(verifier, False)
+                    assert not driver.runtimes
+            declared = driver.spec.task.verify(trial.task)
+            assert declared and (declared.cpus, declared.memory_mb) == (1, 2048)
+        finally:
+            trial._close_logger_handler()
+
+    asyncio.run(exercise())
+    env = generated.environment
+    assert (env.override_cpus, env.override_memory_mb, env.override_gpus) == (
+        (2, 4096, 0) if transport else (None, None, None)
+    )
+    mode = ResourceMode.LIMIT if transport else ResourceMode.AUTO
+    assert env.cpu_enforcement_policy == env.memory_enforcement_policy == mode
+    assert env.override_storage_mb is None
+    assert Packager.compute_content_hash(task)[0] == digest
 
 
 def staged_job(tmp_path, monkeypatch, writable):

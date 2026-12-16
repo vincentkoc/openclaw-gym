@@ -38,16 +38,18 @@ To stream gateway events, set these top-level fields in a private plan. Training
 
 Incremental evaluation requires a streaming Responses request and a `text/event-stream` gateway reply. The host keeps the credential and relays whole SSE events byte for byte, including reasoning and tool deltas. Harbor 0.27.0 carries these bytes on the bridge's stdin. Only one block of up to 64 KiB can await a Node HTTP write acknowledgement. Each turn has its own sequence numbers. The host limits each event and the combined completion and trailer to 8 MiB each.
 
-The host withholds `response.completed` and its trailer until clean EOF, a consistent response ID and usage receipt, and successful model and budget checks. The reservation stays open until Node acknowledges the final write. A disconnect, timeout, incomplete stream or uncertain handoff stops the plan and leaves the unresolved request fully charged. Reconcile the external ledger before continuing. A write acknowledgement cannot establish external settlement, first-token latency or runtime parity.
+The reference gateway owns billing. It settles its ledger after upstream EOF and before forwarding `response.completed` and its trailer. The gym then checks gateway EOF, response identity, usage, model and budget before delivering completion to Node. It keeps its local reservation open until Node acknowledges the final write. A disconnect at that point can leave the gym holding the full reservation even when the gateway has settled. Stop on uncertainty and reconcile the external ledger before continuing.
 
 | Setting | Required value |
 | --- | --- |
 | OpenClaw | `2026.12.12` at `a424da71de98ccc4e0fc38523c971a1160fbce9a`, SHA-256 `6b219dc203757409aba79207d602c237685b747d59c1fc429d4402eb72f1ab50` |
 | Family exporter | `@openclaw/openclaw-atif` `0.1.6` at `52f0726a3ae8a4e1ef35f622f7de7f1dbb6713bd`, SHA-256 `3e08269865e21d8e77e897196893457b25217a0e40f2dba9e3c26a50eb4fe776` |
-| Environment | Harbor `0.27.0`, Node `24.22.3`, 2 CPUs, 4,096 MiB, no GPU, `safe-directory-modes-v1` |
+| Environment | Harbor `0.27.0`, Node `24.22.3`, 2 CPUs and 4,096 MiB each for the agent and any separate verifier, no GPU, `safe-directory-modes-v1` |
 | Policy | `openai`, medium thinking, priority requested. Check for Fast service on every response. |
 | Timeouts | 1,200 seconds for setup, 900 for the agent, 2,700 for the episode |
 | Limits | 80 requests, 1,050,000 input tokens reserved per request, 16,384 output tokens per request, 4,032,768 total tokens |
+
+For either transport, Harbor applies the trial's CPU and memory limits to both phases and keeps each phase's declared storage. A verifier that declares one CPU still gets a two-CPU limit. In `validate --resolve-tasks`, compare the original `agent_resources` and `verifier_resources` with `effective_agent_resources` and `effective_verifier_resources`. A shared verifier uses the agent environment, so both verifier fields are null. These values describe configuration. Verify enforcement on the worker independently.
 
 Set `EXPORTER` to the original exporter tarball. The profile checks both package digests and build records. Use these commands in place of the default commands below. Require both `package_checked` and `exporter_checked` and an empty `pending_registry_tasks` before admitting a run.
 
