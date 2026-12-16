@@ -8,7 +8,7 @@ from typing import Any, Literal, NamedTuple, Never, Self
 
 from pydantic import model_validator
 
-from openclaw_gym.accounting import Turn
+from openclaw_gym.accounting import Turn, response_charge
 from openclaw_gym.manifest import Manifest, Record, TrialSpec
 
 Payload = dict[str, Any]
@@ -17,6 +17,7 @@ Status = Literal[
     "graded",
     "setup_failed",
     "agent_failed",
+    "policy_failed",
     "verifier_failed",
     "timeout",
     "cancelled",
@@ -80,23 +81,6 @@ def prepare_request(
     return request
 
 
-def response_charge(plan: Manifest, turn: Turn) -> int | Status:
-    usage = turn.usage
-    output = turn.request["max_output_tokens"]
-    inputs = plan.limits.input_tokens_per_request
-    if (usage.input or 0) > inputs or (usage.output or 0) > output:
-        return "budget_exhausted"
-    response = turn.response or {}
-    model = plan.model.resolved
-    if (
-        response.get("status") != "completed"
-        or not isinstance(response.get("output"), list)
-        or (model is not None and response.get("model") != model)
-    ):
-        return "invalid_response"
-    return inputs + output if usage.total is None else usage.total
-
-
 class Episode:
     """Single-consumer async environment. Each reset starts a fresh driver invocation."""
 
@@ -130,6 +114,7 @@ class Episode:
         self.turns = []
         self.outcome = None
         self._halt: Status | None = None
+        self._policy_error: str | None = None
         self._charged = 0
         self._start = monotonic_ns()
         self._task = asyncio.create_task(self._run())
@@ -147,6 +132,38 @@ class Episode:
         if not self._answer.done():
             self._answer.set_result(deepcopy(action))
         return await self._next()
+
+    async def rollout(self, policy: Decide) -> Frame:
+        """Drive one episode, cancelling a pending sample when the agent stops."""
+        async with self:
+            frame = await self.reset()
+            while frame.observation is not None:
+                assert self._answer is not None and self._task is not None
+                sample = asyncio.ensure_future(policy(frame.observation))
+                try:
+                    await asyncio.wait(
+                        (self._answer, sample), return_when=asyncio.FIRST_COMPLETED
+                    )
+                    if self._answer.done():
+                        sample.cancel()
+                        return await asyncio.shield(self._task)
+                    error = sample.exception()
+                    if error is not None:
+                        self._halt = (
+                            "timeout"
+                            if isinstance(error, TimeoutError)
+                            else "policy_failed"
+                        )
+                        self._policy_error = type(error).__name__
+                        await self.close()
+                        return self._task.result()
+                    action = sample.result()
+                finally:
+                    if not sample.done():
+                        sample.cancel()
+                    await asyncio.gather(sample, return_exceptions=True)
+                frame = await self.step(action)
+            return frame
 
     async def close(self) -> None:
         self._offered = False
@@ -216,7 +233,12 @@ class Episode:
                 error_type=type(exc).__name__,
             )
         if self._halt:
-            result = result.model_copy(update={"status": self._halt})
+            result = result.model_copy(
+                update={
+                    "status": self._halt,
+                    "error_type": self._policy_error or result.error_type,
+                }
+            )
         key = self.trial.task.reward_key
         if result.status == "graded" and key not in (result.rewards or {}):
             result = result.model_copy(update={"status": "verifier_failed"})

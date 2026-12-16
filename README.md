@@ -50,6 +50,23 @@ A valid grade terminates the episode, even when the score is zero. A setup failu
 
 The loop reserves the declared input allowance and capped output before yielding each request. Complete usage releases unused tokens. Unknown usage consumes the full reservation. Input is checked against reported usage after a response. Set the input allowance to the maximum the model can accept and enforce provider quotas at the endpoint. `accounting(plan, env.turns)` in `openclaw_gym.accounting` reports coverage and separates observed price estimates from cumulative reservation ceilings. It has no invoice source.
 
+## Connect a host policy
+
+For an async Python policy, call `frame = await env.rollout(policy)` instead of driving the loop by hand. It cancels an in-flight sample when the agent deadline expires. A policy failure truncates the episode and leaves the outstanding decision unanswered.
+
+For a Responses gateway, set the actual provider and requested model in a new manifest. Use the resolved snapshot when known. Set the input allowance to the gateway's maximum reservation and check its per-trial and campaign caps before starting.
+
+```sh
+openclaw-gym run plan.json --package openclaw.tgz --output runs/attempt \
+  --gateway http://127.0.0.1:8765/v1/responses
+```
+
+Use HTTPS or numeric loopback HTTP with `/responses` or `/v1/responses`. For authenticated gateways, supply trial-scoped bearer tokens to the host process as `OPENCLAW_GYM_TOKEN_1`, `OPENCLAW_GYM_TOKEN_2`, etc., in manifest order. An unset variable means no authorization header. The CLI removes those variables before starting Harbor. It does not use ambient provider credentials, follow redirects or retry requests.
+
+The policy forwards the complete native body, including inline tool definitions, with `store: false` and the plan's output cap and service tier. It accepts JSON or an event stream with one terminal response. The response must be completed and identify the response, model, actual tier, input tokens and output tokens. Partial or inconsistent receipts stop the plan. The gateway owns upstream billing and must withhold completion until it settles the request.
+
+A gateway plan stops at the first truncation, including transport errors and timeouts. Reconcile the gateway ledger before starting a new plan. The summary reports unresolved reservations in `held_requests`, `held_tokens` and `held_reservation_usd`. They are included in the cumulative reservation figures. Missing usage also holds the full allowance for offline policies, even when no provider was involved.
+
 ## Check the native bridge
 
 For an isolated, secretless integration check with Node 24 or 26, use the verified package from the validation example in a temporary installation outside the checkout. The commands below assume a fresh directory in `$GYM_PREFIX`.

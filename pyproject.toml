@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Train and evaluate OpenClaw agents on Harbor tasks"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = ["harbor==0.27.0", "pydantic>=2.14,<3"]
+dependencies = ["harbor==0.27.0", "httpx>=0.28,<1", "pydantic>=2.14,<3"]
 
 [project.scripts]
 openclaw-gym = "openclaw_gym.cli:main"

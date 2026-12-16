@@ -25,3 +25,25 @@ def test_practice_decisions_and_wire():
             }
         ]
     assert practice(request)["output"][0]["type"] == "message"
+
+
+def test_wire_preserves_a_refusal_without_fabricating_text():
+    response = {
+        "status": "completed",
+        "output": [
+            {
+                "type": "message",
+                "id": "m",
+                "content": [{"type": "refusal", "refusal": "declined"}],
+            }
+        ],
+    }
+    events = [
+        json.loads(line[6:])
+        for line in as_stream(response).splitlines()
+        if line.startswith(b"data: {")
+    ]
+    assert events[2]["part"] == {"type": "refusal", "refusal": ""}
+    assert events[3]["type"] == "response.refusal.delta"
+    assert events[3]["delta"] == "declined"
+    assert events[-1]["response"] == response
