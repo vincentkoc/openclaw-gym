@@ -21,6 +21,7 @@ class Trainer(BaseHTTPRequestHandler):
         assert self.path == "/v1/responses"
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         assert data["stream"] and not data["store"]
+        assert data["reasoning"]["effort"] == "medium"
         # Simulated counts exercise the required terminal gateway receipt.
         reply = as_stream(
             dict(
@@ -44,7 +45,7 @@ def smoke(package: Path, root: Path, node_version: str | None = None):
     data = json.loads(Path("examples/practice.json").read_text())
     data["node_version"] = node_version
     data["artifact_transfer"] = "safe-directory-modes-v1"
-    data["model"].update(provider="local", resolved=None)
+    data["model"].update(provider="local", resolved=None, thinking="medium")
     task = data["trials"][0]["task"]
     local = shutil.copytree(PRACTICE, root / task["name"])
     # Model a checkout created under umask 077. The task image must make

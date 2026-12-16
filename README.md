@@ -63,6 +63,8 @@ openclaw-gym run plan.json --package openclaw.tgz --output runs/attempt \
 
 Use HTTPS or numeric loopback HTTP with `/responses` or `/v1/responses`. For authenticated gateways, supply trial-scoped bearer tokens to the host process as `OPENCLAW_GYM_TOKEN_1`, `OPENCLAW_GYM_TOKEN_2`, etc., in manifest order. An unset variable means no authorization header. The CLI removes those variables before starting Harbor. It does not use ambient provider credentials, follow redirects or retry requests.
 
+Set `model.thinking` to the supported effort for the selected model. For levels other than `off`, the adapter declares a reasoning-capable model to OpenClaw. A different effort on the native request stops the episode before the policy sees it. An omitted effort or `none` means `off`.
+
 The policy forwards the complete native body, including inline tool definitions, with `store: false` and the plan's output cap and service tier. It accepts JSON or an event stream with one terminal response. The response must be completed and identify the response, model, actual tier, input tokens and output tokens. Partial or inconsistent receipts stop the plan. The gateway owns upstream billing and must withhold completion until it settles the request.
 
 A gateway plan stops at the first truncation, including transport errors and timeouts. Reconcile the gateway ledger before starting a new plan. The summary reports unresolved reservations in `held_requests`, `held_tokens` and `held_reservation_usd`. They are included in the cumulative reservation figures. Missing usage also holds the full allowance for offline policies, even when no provider was involved.
@@ -76,7 +78,7 @@ npm install --prefix "$GYM_PREFIX" --ignore-scripts --no-audit --no-fund ./openc
 python tests/native_smoke.py "$GYM_PREFIX/node_modules/openclaw"
 ```
 
-The smoke runs `openclaw agent --local` with a fresh home and state, a read-only workspace root and a scripted Responses policy on loopback. It checks the native read and write events and a different fruit count from the packaged example. OpenClaw exports its session into the private agent directory. The policy sees the whole request body, including any `additional_tools`. The trainer supplies actions, while OpenClaw owns tool execution. The script uses a synthetic input and does not grade a benchmark.
+The smoke runs `openclaw agent --local` with a fresh home and state, a read-only workspace root and a scripted Responses policy on loopback. It checks medium effort on all three requests, replay of synthetic opaque reasoning items, native read and write events and a different fruit count from the packaged example. OpenClaw exports its session into the private agent directory. The policy sees the whole request body, including any `additional_tools`. The trainer supplies actions, while OpenClaw owns tool execution. The script uses a synthetic input and does not grade a benchmark.
 
 ## Run a Harbor trial
 

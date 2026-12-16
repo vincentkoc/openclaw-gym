@@ -64,9 +64,16 @@ def prepare_request(
     plan: Manifest, request: Payload, count: int, charged: int
 ) -> Payload | Status:
     limits, model = plan.limits, plan.model
+    reasoning = request.get("reasoning")
+    if reasoning is not None and not isinstance(reasoning, dict):
+        return "invalid_request"
+    effort = (reasoning or {}).get("effort")
+    if effort in (None, "none"):
+        effort = "off"
     output = request.get("max_output_tokens", limits.output_tokens_per_request)
     if (
         request.get("model") != model.requested
+        or effort != model.thinking
         or type(output) is not int
         or output <= 0
     ):

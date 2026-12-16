@@ -46,7 +46,26 @@ async def smoke(package_root: Path, root: Path, plan: Manifest) -> None:
                 marker, number = line.decode().strip().split()
                 assert marker == "gym-request" and number in {"1", "2", "3"}
                 request = json.loads((root / f"request-{number}.json").read_bytes())
-                reply = as_stream(practice(request))
+                assert request["reasoning"]["effort"] == plan.model.thinking
+                prior = [
+                    item["encrypted_content"]
+                    for item in request["input"]
+                    if item.get("type") == "reasoning"
+                ]
+                assert prior == [f"opaque-{i}" for i in range(1, int(number))]
+                action = practice(request)
+                action["output"].insert(
+                    0,
+                    {
+                        "type": "reasoning",
+                        "id": f"rs_{number}",
+                        "summary": [
+                            {"type": "summary_text", "text": "Check the count."}
+                        ],
+                        "encrypted_content": f"opaque-{number}",
+                    },
+                )
+                reply = as_stream(action)
                 temp = root / "reply.tmp"
                 temp.touch(mode=0o600, exist_ok=False)
                 temp.write_bytes(reply)
@@ -76,11 +95,13 @@ async def smoke(package_root: Path, root: Path, plan: Manifest) -> None:
 
 if __name__ == "__main__":
     with TemporaryDirectory() as directory:
-        plan = Manifest.model_validate_json(Path("examples/practice.json").read_bytes())
+        data = json.loads(Path("examples/practice.json").read_bytes())
+        data["model"]["thinking"] = "medium"
         version = subprocess.check_output(
             ["node", "-p", "process.versions.node"], text=True
         ).strip()
-        pinned = Manifest.model_validate(dict(plan.model_dump(), node_version=version))
+        data["node_version"] = version
+        pinned = Manifest.model_validate_json(json.dumps(data))
         asyncio.run(
             smoke(Path(sys.argv[1]).resolve(), Path(directory).resolve(), pinned)
         )

@@ -29,6 +29,7 @@ def launch(plan: Manifest, instruction: str, config: Payload) -> Payload:
             {
                 "id": model,
                 "name": model,
+                "reasoning": plan.model.thinking != "off",
                 "maxTokens": plan.limits.output_tokens_per_request,
                 "contextWindow": plan.limits.input_tokens_per_request
                 + plan.limits.output_tokens_per_request,
