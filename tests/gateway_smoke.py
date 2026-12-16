@@ -92,7 +92,11 @@ def smoke(package: Path, root: Path):
     agent, verifier = trace.environments
     assert [agent.resources.cpus, verifier.resources.cpus] == [2, 1]
     assert agent.project != verifier.project
-    assert all(e.image_id and e.containers_removed for e in trace.environments)
+    assert agent.container_id != verifier.container_id
+    assert all(
+        e.container_id and e.image_id and e.containers_removed and e.project_removed
+        for e in trace.environments
+    )
     assert trace.native and trace.native.summary(trace.turns)["response_ids_match"]
     assert all(tool.success for tool in trace.native.tools)
     assert trace.summary()["accounting"]["held_requests"] == 0

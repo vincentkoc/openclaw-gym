@@ -65,6 +65,7 @@ class Evidence(Record):
             and len(set(ids)) == len(ids)
             and tuple(ids) == self.response_ids,
             "calls": len(self.tools),
+            "failed_tools": sum(t.success is False for t in self.tools),
             "missing_results": sum(t.returned_at is None for t in self.tools),
             "background": sum(t.background for t in self.tools),
             "pending_processes": sum(

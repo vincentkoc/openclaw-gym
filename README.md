@@ -86,11 +86,22 @@ Install Docker with Compose v2. The first run needs access to the task image and
 python tests/harbor_smoke.py openclaw-2026.11.5.tgz --controls
 ```
 
-The controls run serially. The first policy writes the correct answer. The second writes the wrong answer to the same grader. The last stops at the first decision. The checks require real image IDs and removal of the trial containers. Omit `--controls` for just the positive run.
+The controls run serially. The first policy writes the correct answer. The second writes the wrong answer to the same grader. The last stops at the first decision. The checks require real image and container IDs and a clean project after each trial. Omit `--controls` for just the positive run.
 
-For the Python API, pass `HarborDriver(plan, spec, package, output, tasks_dir=None)` from `openclaw_gym.harbor` to `Episode` with the same plan and trial spec. Use `pathlib.Path` for paths. On exit, `driver.result` holds the Harbor trial result when available. Each reset creates a unique private directory under `output` for Harbor logs and native events. `driver.runtimes` records the agent environment and any separate verifier with their declared resources, running main container image IDs and container cleanup results. Harbor Docker does not enforce the declared storage limit. Account for disk capacity on the worker.
+For the Python API, pass `HarborDriver(plan, spec, package, output, tasks_dir=None)` from `openclaw_gym.harbor` to `Episode` with the same plan and trial spec. Use `pathlib.Path` for paths. On exit, `driver.result` holds the Harbor trial result when available. Each reset creates a unique private directory under `output` for Harbor logs and native events. `driver.runtimes` records the agent environment and any separate verifier with their declared resources, running main container IDs, image IDs and cleanup results. After Harbor stops an environment the gym queries containers, networks and volumes with its exact Compose project label. Only an empty result from all three sets `project_removed` to true. Incomplete, failed or unavailable inspection stops the CLI before the next trial. Harbor Docker does not enforce the declared storage limit. Account for disk capacity on the worker.
 
 The adapter uses Node 24 or 26 from the image when available and Harbor's Node installation path otherwise. It stages the checked package and trainer replies outside the task workspace under the effective agent UID. The loopback endpoint only speaks Responses. Provider selection and credentials belong to the host policy. User-supplied tasks may have their own network or installation requirements.
+
+### Interrupt a stalled policy
+
+Use the following controls to check a real agent deadline or a supervisor sending SIGTERM to the gym. The loopback trainer deliberately leaves the first request unanswered. Each check requires the client to disconnect, the full reservation to remain held, the exact project to be gone and the second trial to stay unstarted.
+
+```sh
+python tests/timeout_smoke.py openclaw-2026.11.5.tgz
+python tests/timeout_smoke.py openclaw-2026.11.5.tgz --interrupt
+```
+
+Give the CLI time to complete teardown. The episode deadline requests cancellation, so elapsed time can exceed it. If the worker is lost or force-stopped, reconcile the exact projects and gateway ledger independently before continuing. An absent trace cannot establish cleanup.
 
 ### Separate verifiers and private file modes
 
@@ -106,7 +117,7 @@ Run the loopback gateway smoke with an isolated copy of the practice task and a 
 
 ## Inspect native timing
 
-Use `openclaw_gym.timing.read_events(path)` on the private `events.jsonl` from one native session. Its `summary(env.turns)` compares the ordered response IDs against the trainer exchange and reports missing, malformed and duplicate tool evidence. The parser uses runtime events for tool clocks and transcript messages for response IDs.
+Use `openclaw_gym.timing.read_events(path)` on the private `events.jsonl` from one native session. Its `summary(env.turns)` compares the ordered response IDs against the trainer exchange and reports failed tools separately from missing, malformed and duplicate evidence. The parser uses runtime events for tool clocks and transcript messages for response IDs.
 
 Each tool preserves its own start and return. A background exec also records the first matching terminal process poll with an exit code or signal in the same trace, session and run. A missing or ambiguous match leaves `settled_at` unknown. The poll bounds completion from above. Nested intervals can overlap, so adding them would overstate elapsed time. A grade alone establishes neither complete timing nor usage coverage.
 

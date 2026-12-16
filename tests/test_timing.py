@@ -129,3 +129,15 @@ def test_response_coverage_is_ordered_and_private(tmp_path):
         == "sha256:"
         + hashlib.sha256((tmp_path / "events.jsonl").read_bytes()).hexdigest()
     )
+
+
+def test_failed_read_is_distinct_from_a_missing_result(tmp_path):
+    evidence = read(
+        tmp_path,
+        event(1, "input", "read"),
+        event(2, "input", "read", details={"status": "error"}, success=False),
+        event(3, "pending", "read"),
+    )
+    summary = evidence.summary([])
+    assert summary["calls"] == 2
+    assert summary["failed_tools"] == summary["missing_results"] == 1

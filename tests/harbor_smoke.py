@@ -65,7 +65,8 @@ def verify(trace: Trace, mode: str) -> None:
     print(mode, trace.summary())
     assert len(trace.environments) == 1
     record = trace.environments[0]
-    assert record.image_id and record.containers_removed
+    assert record.image_id and record.container_id
+    assert record.containers_removed and record.project_removed
     if mode == "cancel":
         assert trace.outcome.status == "cancelled"
         assert len(trace.turns) == 1 and trace.turns[0].response is None
