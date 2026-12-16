@@ -92,7 +92,7 @@ For the Python API, pass `HarborDriver(plan, spec, package, output, tasks_dir=No
 
 The adapter uses Node 24 or 26 from the image when available. Set the optional top-level manifest field `node_version` to an exact version such as `24.22.3` for matched evaluations. An absent or mismatched image runtime uses Harbor's nvm installer, which needs network access and a writable agent home. Setup checks the selected Node and npm versions. The bridge checks the Node pin again before starting OpenClaw. Both observed versions are recorded in the private agent metadata.
 
-The adapter stages the checked package and trainer replies outside the task workspace under the effective agent UID. The loopback endpoint only speaks Responses. Provider selection and credentials belong to the host policy. User-supplied tasks may have their own network or installation requirements.
+The adapter stages the checked package, job and trainer replies outside the task workspace with mode `0600` and the effective numeric UID and GID. This includes an image `USER` inherited without a task user override. The bridge checks the job, generated config and replies as the agent. The private runtime record includes the observed job ownership and mode. The loopback endpoint only speaks Responses. Provider selection and credentials belong to the host policy. User-supplied tasks may have their own network or installation requirements.
 
 When the native exchange completes, Harbor's `agent_result` includes `n_input_tokens` (including cached input), `n_cache_tokens` and `n_output_tokens` for each dimension with complete coverage. The adapter leaves `cost_usd` unset. The gym trace keeps the per-decision counts and separate price estimates.
 

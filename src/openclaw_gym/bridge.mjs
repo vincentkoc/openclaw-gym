@@ -3,14 +3,32 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { closeSync, openSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { lstat, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 const [root, packageRoot] = process.argv.slice(2);
 const json = async (path) => JSON.parse(await readFile(path, "utf8"));
-const job = await json(join(root, "job.json"));
+async function privateAccess(path) {
+  const file = await lstat(path);
+  const mode = file.mode & 0o7777;
+  if (
+    !file.isFile() ||
+    file.uid !== process.geteuid() ||
+    file.gid !== process.getegid() ||
+    mode !== 0o600
+  ) {
+    throw new Error(
+      "Expected a private file owned by the effective agent user",
+    );
+  }
+  return { uid: file.uid, gid: file.gid, mode };
+}
+
+const jobPath = join(root, "job.json");
+const jobAccess = await privateAccess(jobPath);
+const job = await json(jobPath);
 if (job.nodeVersion && job.nodeVersion !== process.versions.node) {
   throw new Error("OpenClaw Node runtime mismatch");
 }
@@ -71,7 +89,9 @@ const server = createServer(async (req, res) => {
     // The driver publishes by rename only after the full reply is available.
     while (!res.destroyed) {
       try {
-        const data = await readFile(join(root, `reply-${id}.sse`));
+        const reply = join(root, `reply-${id}.sse`);
+        await privateAccess(reply);
+        const data = await readFile(reply);
         res.writeHead(200, { "Content-Type": "text/event-stream" }).end(data);
         return;
       } catch (error) {
@@ -96,6 +116,7 @@ try {
     mode: 0o600,
     flag: "wx",
   });
+  await privateAccess(configPath);
   await writeFile(join(root, "instruction.txt"), job.instruction, {
     mode: 0o600,
     flag: "wx",
@@ -131,6 +152,7 @@ try {
       node: process.versions.node,
       version: pkg.version,
       commit: build.commit,
+      jobAccess,
       requests: sequence,
       agentOk: ok,
       exported,
