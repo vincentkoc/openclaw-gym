@@ -10,12 +10,13 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from harbor.environments.base import ExecResult
+from harbor.environments.base import ExecResult, OutputCallback
 from harbor.environments.docker.docker import DockerEnvironment
 from harbor.models.task.artifacts import with_convention_entry
 from harbor.trial.artifact_handler import artifact_host_path
 from harbor.trial.trial import Trial
 
+from openclaw_gym import streaming
 from openclaw_gym.manifest import Manifest, Resources
 
 
@@ -80,6 +81,29 @@ def _directory_modes(source: Path, staged: Path) -> list[tuple[Path, int]]:
 class ObservedDocker(DockerEnvironment):
     record: Runtime | None = None
 
+    async def _run_docker_compose_command(
+        self,
+        command: list[str],
+        check: bool = True,
+        timeout_sec: int | None = None,
+        stdin_data: bytes | None = None,
+        on_output: OutputCallback | None = None,
+    ) -> ExecResult:
+        if streaming.bridge.get() is not None:
+            if command[0] != "exec" or stdin_data is not None:
+                raise RuntimeError("expected a dedicated bridge exec")
+            # Harbor 0.27 opens stdin only for a non-None payload. Use its
+            # collector hook below to drive both pipes, without a TTY or logs.
+            command = ["exec", "-T", *command[1:]]
+            stdin_data, on_output = b"", None
+        return await super()._run_docker_compose_command(
+            command,
+            check=check,
+            timeout_sec=timeout_sec,
+            stdin_data=stdin_data,
+            on_output=on_output,
+        )
+
     @staticmethod
     async def _collect_buffered_output(
         process: asyncio.subprocess.Process,
@@ -87,6 +111,18 @@ class ObservedDocker(DockerEnvironment):
         timeout_sec: int | None,
         stdin_data: bytes | None = None,
     ) -> ExecResult:
+        respond = streaming.bridge.get()
+        if respond is not None:
+            try:
+                if process.stdout is None or process.stdin is None:
+                    raise RuntimeError("missing bridge pipes")
+                with streaming.replies(None):
+                    async with asyncio.timeout(timeout_sec):
+                        await streaming.exchange(process.stdout, process.stdin, respond)
+                        return ExecResult(return_code=await process.wait())
+            except BaseException:
+                await DockerEnvironment._terminate_process(process)
+                raise
         # Harbor 0.27 reaps streamed commands on cancellation, but its buffered
         # path can otherwise leave compose up running past project teardown.
         try:

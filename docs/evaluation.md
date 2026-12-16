@@ -22,9 +22,23 @@ The gym uses one model per manifest. For an interleaved comparison, drive one-tr
 
 ## Frozen Terminal-Bench profile
 
-Add `"evaluation": {"mode": "terminal-bench-2026-12-16"}` at the top level of a private `"split": "evaluation"` plan. Omitting this field preserves the original gym behavior and manifest digest. Training plans reject the profile.
+To stream gateway events, set these top-level fields in a private plan. Training plans reject the profile.
 
-**This configuration remains non-comparable to the streaming baseline.** The host waits for the full Responses result, then sends reconstructed SSE to OpenClaw over task loopback. This keeps the trial credential on the host. Validation, the normalized manifest, run summaries and replay identify the transport as `buffered-responses-to-sse` with `baseline_comparable: false`. Keep grades and timings separate until an independent comparison qualifies them.
+```json
+{
+  "split": "evaluation",
+  "evaluation": {
+    "mode": "terminal-bench-2026-12-16",
+    "transport": "incremental-sse"
+  }
+}
+```
+
+**Both transports remain non-comparable.** Validation, the normalized manifest, run summaries and replay report the selected transport and `baseline_comparable: false`. Keep grades and timings separate until the parent harness verifies runtime parity. Omitting `transport` keeps the previous `buffered-responses-to-sse` profile, which reconstructs events from a complete response. Omitting `evaluation` preserves the original gym behavior and manifest digest.
+
+Incremental evaluation requires a streaming Responses request and a `text/event-stream` gateway reply. The host keeps the credential and relays whole SSE events byte for byte, including reasoning and tool deltas. Harbor 0.27.0 carries these bytes on the bridge's stdin. Only one block of up to 64 KiB can await a Node HTTP write acknowledgement. Each turn has its own sequence numbers. The host limits each event and the combined completion and trailer to 8 MiB each.
+
+The host withholds `response.completed` and its trailer until clean EOF, a consistent response ID and usage receipt, and successful model and budget checks. The reservation stays open until Node acknowledges the final write. A disconnect, timeout, incomplete stream or uncertain handoff stops the plan and leaves the unresolved request fully charged. Reconcile the external ledger before continuing. A write acknowledgement cannot establish external settlement, first-token latency or runtime parity.
 
 | Setting | Required value |
 | --- | --- |

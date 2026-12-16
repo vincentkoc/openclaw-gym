@@ -79,6 +79,19 @@ def parse(data):
     return Manifest.model_validate_json(json.dumps(data))
 
 
+def test_incremental_transport_has_a_distinct_evaluation_identity():
+    raw = evaluation()
+    original = parse(raw)
+    raw["evaluation"]["transport"] = "incremental-sse"
+    stream = parse(raw)
+    assert stream.digest != original.digest and stream.evaluation is not None
+    assert stream.evaluation.baseline_comparable is False
+    assert parse(stream.model_dump(mode="json")) == stream
+    raw["split"] = "train"
+    with pytest.raises(ValidationError, match="evaluation only"):
+        parse(raw)
+
+
 def test_explicit_frozen_mode_is_pinned_and_evaluation_only():
     data = evaluation()
     plan = parse(data)
@@ -281,16 +294,7 @@ def test_missing_family_export_preserves_zero_grade_and_replay_only(tmp_path, se
     assert not (tmp_path / "training.jsonl").exists()
 
 
-@pytest.mark.parametrize("status", ["complete", "partial", "wrong-build"])
-def test_node_setup_and_pinned_family_export(tmp_path, monkeypatch, status):
-    writable = status == "complete"
-    job = staged_job(tmp_path, monkeypatch, writable)
-    logs = tmp_path / "logs"
-    job["logs"] = str(logs)
-    # Let developers run the synthetic binaries on their installed Node.
-    job["nodeVersion"] = subprocess.check_output(
-        ["node", "-p", "process.versions.node"], text=True
-    ).strip()
+def install_synthetic_clis(tmp_path, job, status):
     package = tmp_path / "openclaw"
     exporter = tmp_path / "@openclaw/openclaw-atif"
     for path, name, pin, build, bin_name in (
@@ -316,6 +320,20 @@ def test_node_setup_and_pinned_family_export(tmp_path, monkeypatch, status):
             record["commit"] = "f" * 40
         (path / "dist" / build).write_text(json.dumps(record))
         shutil.copyfile(Path("tests/evaluation_cli.mjs"), path / "dist/cli-main.js")
+    return package
+
+
+@pytest.mark.parametrize("status", ["complete", "partial", "wrong-build"])
+def test_node_setup_and_pinned_family_export(tmp_path, monkeypatch, status):
+    writable = status == "complete"
+    job = staged_job(tmp_path, monkeypatch, writable)
+    logs = tmp_path / "logs"
+    job["logs"] = str(logs)
+    # Let developers run the synthetic binaries on their installed Node.
+    job["nodeVersion"] = subprocess.check_output(
+        ["node", "-p", "process.versions.node"], text=True
+    ).strip()
+    package = install_synthetic_clis(tmp_path, job, status)
     for name, data in (
         ("job.json", json.dumps(job).encode()),
         ("reply-1.sse", as_stream({"status": "completed", "output": []})),

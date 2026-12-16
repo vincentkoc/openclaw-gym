@@ -12,9 +12,10 @@ from harbor.environments.base import BaseEnvironment, ExecResult
 from harbor.models.agent.context import AgentContext
 
 from openclaw_gym.accounting import Usage, observed_totals
-from openclaw_gym.episode import Decide
+from openclaw_gym.episode import Decide, Send, StreamingDecision
 from openclaw_gym.manifest import NODE_VERSION, Manifest, Package
 from openclaw_gym.policy import BRIDGE, EVENTS, as_stream, launch
+from openclaw_gym.streaming import replies
 
 ROOT = "/installed-agent/gym"
 TARBALL = "/installed-agent/openclaw.tgz"
@@ -170,27 +171,36 @@ class PolicyAgent(OpenClaw):
             await asyncio.to_thread(transfer.write_text, json.dumps(job))
             await self._upload(environment, transfer, f"{ROOT}/job.json")
 
-            async def respond(line: str, stream: str) -> None:
-                match = re.fullmatch(r"gym-request (\d+)\s*", line)
-                if not match:
-                    return
-                requests = len(usage) + 1
-                if int(match[1]) != requests:
+            async def respond(requests: int, send: Send | None = None) -> None:
+                if requests != len(usage) + 1:
                     raise RuntimeError("out-of-order policy request")
                 await environment.download_file(
                     f"{ROOT}/request-{requests}.json", request_path
                 )
                 request = json.loads(await asyncio.to_thread(request_path.read_bytes))
-                action = await self.decide(request)
-                await asyncio.to_thread(transfer.write_bytes, as_stream(action))
-                await self._upload(
-                    environment, transfer, f"{ROOT}/reply-{requests}.sse"
-                )
+                if send is not None:
+                    if not isinstance(self.decide, StreamingDecision):
+                        raise RuntimeError("missing streaming decision handler")
+                    action = await self.decide(request, send=send)
+                else:
+                    action = await self.decide(request)
+                    await asyncio.to_thread(transfer.write_bytes, as_stream(action))
+                    await self._upload(
+                        environment, transfer, f"{ROOT}/reply-{requests}.sse"
+                    )
                 usage.append(Usage.observed(action))
+
+            async def buffered(line: str, stream: str) -> None:
+                if match := re.fullmatch(r"gym-request (\d+)\s*", line):
+                    await respond(int(match[1]))
 
             # Harbor applies max_timeout_sec only to tasks with an agent deadline.
             async with asyncio.timeout(self.plan.limits.agent_sec):
-                with environment.scoped_output_callback(respond):
+                with (
+                    replies(respond)
+                    if self.plan.incremental
+                    else environment.scoped_output_callback(buffered)
+                ):
                     await self.exec_as_agent(
                         environment,
                         f"{self.node_prefix}node {ROOT}/bridge.mjs {ROOT} {self.package_root}",

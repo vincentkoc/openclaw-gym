@@ -25,7 +25,7 @@ Harbor's packager hashes the instruction, environment and verifier. The manifest
 
 - Use `bundled` for the included practice task. For `local` tasks, pass `--tasks-dir DIR` containing `ORG/NAME/task.toml` and the rest of each task. Use the Harbor package digest and match the task's declared resources. This version targets CPU tasks with one instruction.
 - Keep held-out benchmarks in separate `evaluation` plans. Registry tasks use an immutable Harbor package digest. Validation lists their IDs as pending. Add `--resolve-tasks` to fetch and rehash the pinned packages before starting a trial. See [Check a matched evaluation](docs/evaluation.md). Validation alone does not run a task or establish the image, provider snapshot, or billing.
-- The optional [frozen Terminal-Bench profile](docs/evaluation.md#frozen-terminal-bench-profile) uses native workspace setup, default model limits, Harbor's web tool denial and a pinned family exporter. Its buffered transport remains **non-comparable** to the streaming baseline.
+- The optional [frozen Terminal-Bench profile](docs/evaluation.md#frozen-terminal-bench-profile) uses native workspace setup, default model limits, Harbor's web tool denial and a pinned family exporter. Set `evaluation.transport` to `incremental-sse` to relay raw events as they arrive. Both transports remain **non-comparable** pending independent runtime checks.
 - Never adjust a grader to improve a score. Use fresh output directories and keep raw logs private.
 
 For development, install with `python -m pip install --group dev '.[gymnasium,huggingface,openenv]'` using pip 25.1 or newer. Run `ruff format --check .`, `ruff check .`, `ty check src tests`, and `python -m pytest -q`.
@@ -68,7 +68,7 @@ Use HTTPS or numeric loopback HTTP with `/responses` or `/v1/responses`. For aut
 
 Set `model.thinking` to the supported effort for the selected model. By default, the adapter declares a reasoning-capable model for levels other than `off`. The frozen evaluation profile leaves model capabilities to OpenClaw. A different effort on the native request stops the episode before the policy sees it. An omitted effort or `none` means `off`.
 
-The policy forwards the complete native body, including inline tool definitions, with `store: false` and the plan's output cap and service tier. It accepts JSON or an event stream with one terminal response. The response must be completed and identify the response, model, actual tier, input tokens and output tokens. Partial or inconsistent receipts stop the plan. The gateway owns upstream billing and must withhold completion until it settles the request.
+The policy forwards the complete native body, including inline tool definitions, with `store: false` and the plan's output cap and service tier. By default it accepts JSON or an event stream with one terminal response. Incremental evaluation requires SSE. The response must be completed and identify the response, model, actual tier, input tokens and output tokens. Partial or inconsistent receipts stop the plan. The gateway owns upstream billing and must withhold completion until it settles the request.
 
 A gateway plan stops at the first truncation, including transport errors and timeouts. Reconcile the gateway ledger before starting a new plan. The summary reports unresolved reservations in `held_requests`, `held_tokens` and `held_reservation_usd`. They are included in the cumulative reservation figures. Missing usage also holds the full allowance for offline policies, even when no provider was involved.
 
