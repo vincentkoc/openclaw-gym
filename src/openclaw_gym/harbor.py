@@ -18,7 +18,7 @@ from harbor.trial.trial import Trial
 from openclaw_gym.agent import PolicyAgent
 from openclaw_gym.episode import Decide, Outcome, Status
 from openclaw_gym.manifest import Manifest, TaskRef, TrialSpec
-from openclaw_gym.runtime import Runtime, runtimes
+from openclaw_gym.runtime import Runtime, observe
 
 
 def task_config(task: TaskRef, tasks_dir: Path | None) -> TaskConfig:
@@ -137,12 +137,11 @@ class HarborDriver:
 
         trial.add_hook(TrialEvent.ENVIRONMENT_START, verify)
         trial.add_hook(TrialEvent.VERIFICATION_START, before_verifier)
-        token = runtimes.set(self.runtimes)
         try:
-            await trial.run()
+            with observe(trial, self.plan, self.runtimes):
+                await trial.run()
         finally:
             self.result = trial.result
-            runtimes.reset(token)
             # Harbor shields environment.stop(). If cancellation arrived during
             # shutdown, join the outstanding stop before a trainer can reset.
             for record in self.runtimes:

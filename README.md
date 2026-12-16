@@ -92,6 +92,18 @@ For the Python API, pass `HarborDriver(plan, spec, package, output, tasks_dir=No
 
 The adapter uses Node 24 or 26 from the image when available and Harbor's Node installation path otherwise. It stages the checked package and trainer replies outside the task workspace under the effective agent UID. The loopback endpoint only speaks Responses. Provider selection and credentials belong to the host policy. User-supplied tasks may have their own network or installation requirements.
 
+### Separate verifiers and private file modes
+
+Harbor 0.27.0 stages artifact directories using the host umask. A worker with `umask 077` can turn a directory that a non-root verifier should traverse into an owner-only directory. To preserve directory access, set the top-level manifest field `"artifact_transfer": "safe-directory-modes-v1"`. Omit it for Harbor's default behavior. The choice is part of the manifest digest.
+
+The opt-in applies the source directory modes masked with `0755` to this trial's filtered upload copy, then restores owner access for cleanup. It leaves files, symlinks, source artifacts and test scripts alone. Harbor still owns filtering, transfer and grading.
+
+Run the loopback gateway smoke with an isolated copy of the practice task and a separate non-root verifier. Its trainer supplies simulated usage. It runs the same grading script and expects a score of 1 and two cleaned projects.
+
+```sh
+(umask 077 && python tests/gateway_smoke.py openclaw-2026.11.5.tgz)
+```
+
 ## Inspect native timing
 
 Use `openclaw_gym.timing.read_events(path)` on the private `events.jsonl` from one native session. Its `summary(env.turns)` compares the ordered response IDs against the trainer exchange and reports missing, malformed and duplicate tool evidence. The parser uses runtime events for tool clocks and transcript messages for response IDs.
