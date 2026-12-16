@@ -10,6 +10,8 @@ from openenv import GenericEnvClient
 from pydantic import Field, FiniteFloat
 from verifiers.v1.dialects import ResponsesDialect
 
+from openclaw_gym_prime.chat import chat_request, responses_action
+
 __all__ = ["OpenClawHarness", "OpenClawTaskset"]
 
 
@@ -135,10 +137,17 @@ class OpenClawHarness(vf.Harness[vf.HarnessConfig]):
             raise vf.HarnessError(
                 "use the local subprocess runtime for the OpenEnv client"
             )
-        if self.config.dialect not in ("auto", "responses") or isinstance(
-            ctx.client, vf.TrainClientConfig
+        train = isinstance(ctx.client, vf.TrainClientConfig)
+        chat = train or self.config.dialect == "chat_completions"
+        if self.config.dialect not in (
+            "auto",
+            "chat_completions" if chat else "responses",
         ):
-            raise vf.HarnessError("this harness requires Prime's Responses client")
+            raise vf.HarnessError(
+                "use Chat for the renderer or Responses for native policies"
+            )
+        path = "chat/completions" if chat else "responses"
+        prepare = chat_request if chat else policy_request
 
         # Verifiers replaces the harness cap with its own sampling settings.
         if ctx.sampling.max_tokens is None or ctx.sampling.max_tokens <= 0:
@@ -183,11 +192,11 @@ class OpenClawHarness(vf.Harness[vf.HarnessConfig]):
                 # one JSON response from the Verifiers interceptor per step.
                 previous = len(trace.calls)
                 reply = await policy.post(
-                    f"{endpoint}/responses",
-                    json=policy_request(ctx, obs["request"]),
+                    f"{endpoint}/{path}",
+                    json=prepare(ctx, obs["request"]),
                 )
                 reply.raise_for_status()
-                response = reply.json()
+                response = responses_action(reply.json()) if chat else reply.json()
                 check_response(
                     trace,
                     previous,
