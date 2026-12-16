@@ -2,23 +2,26 @@
 
 Run reproducible OpenClaw training and evaluation episodes on [Harbor](https://github.com/harbor-framework/harbor) tasks. Python 3.12 or later is required.
 
-## Validate a plan
+## Run the secretless example
 
-From the repository root, in a fresh Python environment, run
+Use Python 3.12+, npm, and Docker with Compose v2 on Linux or macOS. Start in the repository root with a fresh Python environment and a new output path. The fixture needs no model credentials. The first run downloads the base image and installs OpenClaw dependencies inside the task.
 
 ```sh
 python -m pip install .
-openclaw-gym validate examples/practice.json
-```
-
-The example selects a synthetic counting task with a non-root agent, a read-only workspace root, and a writable output directory. Harbor's packager hashes the instruction, environment and verifier. To verify the OpenClaw tarball as well, run
-
-```sh
-npm pack --ignore-scripts openclaw@2026.11.5
+npm pack --ignore-scripts --silent openclaw@2026.11.5
 openclaw-gym validate examples/practice.json --package openclaw-2026.11.5.tgz
+openclaw-gym run examples/practice.json --package openclaw-2026.11.5.tgz --output runs/demo
+openclaw-gym replay runs/demo/0001.json
+openclaw-gym export runs/demo/0001.json --output runs/demo/rows.jsonl
 ```
 
-The manifest fixes a serial trial order, unique IDs, per-trial budgets, Harbor version, OpenClaw build and model selection. Set `model.resolved` to `null` when the provider snapshot is unknown. Keep credentials out of plans. The reported manifest digest covers normalized inputs, including trial order.
+The example counts fruit using a non-root agent, a read-only workspace root and a writable output directory. Expect three decisions, a grade of 1, four replay frames including the final result, and three JSONL training rows. The scripted policy reports no token usage. Replay and export work offline.
+
+Each trial prints one JSON summary and writes a numbered private trace in manifest order. An ordinary grade of zero exits successfully. Truncation or unconfirmed cleanup exits 1. Check the trace, `runner.log` and the matching attempt directory. Cleanup uncertainty stops the plan. Input errors exit 2. Ctrl-C or SIGTERM requests teardown and saves the available episode before exit. Use a fresh output directory on each invocation.
+
+## Pin a plan
+
+Harbor's packager hashes the instruction, environment and verifier. The manifest fixes a serial trial order, unique IDs, per-trial budgets, Harbor version, OpenClaw build and model selection. Set `model.resolved` to `null` when the provider snapshot is unknown. Keep credentials out of plans. The reported manifest digest covers normalized inputs, including trial order.
 
 - Use `bundled` for the included practice task. For `local` tasks, pass `--tasks-dir DIR` containing `ORG/NAME/task.toml` and the rest of each task. Use the Harbor package digest and match the task's declared resources. This version targets CPU tasks with one instruction.
 - Keep held-out benchmarks in separate `evaluation` plans. Registry tasks use an immutable Harbor package digest. Validation lists their IDs as pending until Harbor resolves them. Validation alone does not run a task or establish the image, provider snapshot, or billing.
