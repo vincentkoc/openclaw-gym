@@ -74,6 +74,8 @@ A gateway plan stops at the first truncation, including transport errors and tim
 
 ## Check the native bridge
 
+To check the frozen evaluation profile through real Harbor, Compose, OpenClaw and the family exporter, use the [native evaluation fixture](docs/evaluation.md#run-the-native-evaluation-fixture). It runs two serial trials with a local Responses server and requires the original tarballs.
+
 For an isolated, secretless integration check with Node 24 or 26, use the verified package from the validation example in a temporary installation outside the checkout. The commands below assume a fresh directory in `$GYM_PREFIX`.
 
 ```sh

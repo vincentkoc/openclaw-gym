@@ -64,6 +64,26 @@ The gateway still owns the separate 4,000,000 input and 32,768 output limits and
 
 The pinned exporter writes the family trajectory and receipt under Harbor's `agent/atif/` and retained bundles under `agent/atif-source/`. The gym checks the receipt and uses the root session's events for timing. Inspect child sessions in the family artifacts. A partial or unavailable export leaves the grade intact and cannot establish parity. There is no fallback to the bundled exporter.
 
+## Run the native evaluation fixture
+
+Run this separately on an authorized Docker Compose v2 worker with the gym wheel installed. Set `PACKAGE` and `EXPORTER` to the original tarballs above and `RUN` to a new private path. Start with no provider credentials or `OPENCLAW_GYM_TOKEN_*` variables. The worker needs the Node image and Harbor's normal nvm and npm setup access. Both Responses endpoints are on loopback. The fixture accepts no alternate gateway, CLI, task or acknowledgement source.
+
+```sh
+LITELLM_LOCAL_MODEL_COST_MAP=True python -I -m openclaw_gym.native_parity \
+  --package "$PACKAGE" --exporter-package "$EXPORTER" --output "$RUN"
+```
+
+The runner checks both package hashes and embedded build records. It generates a fresh local challenge and uses the frozen incremental evaluation profile for two serial trials. The separate verifier declares one CPU to exercise the override. The fixture inspects the running agent and verifier containers for limits of 2 CPUs and 4,096 MiB each.
+
+1. OpenClaw reads the challenge and writes it back with its own tools. The verifier must award 1. The pinned family exporter must produce a complete receipt, matching response IDs and successful `read` and `write` events. The runner checks project cleanup before starting the next trial.
+2. A fresh agent receives a split text delta. The server then ends the HTTP body partway through `response.completed`. The gym must report `policy_failed` with `UncertainResponse`, no terminal acknowledgement or episode reward, and one held reservation of 1,066,384 tokens. There is no retry. Both projects must be gone.
+
+On every turn the server splits an argument or text delta across HTTP chunks, including a split inside the UTF-8 check mark. It withholds the rest for up to 30 seconds. A passive observer records the validated `gym-ack` on the Compose exec pipe after Node's HTTP write callback. The turn, block and SHA-256 of the entire delta must match. This proves a Node write before upstream completion. It cannot measure when OpenClaw parsed the bytes.
+
+Require exit 0 and `$RUN/receipt.json` with `fixture_passed: true`. For each delivery check `split_ns < delta_ack.observed_ns < release_ns` on the host monotonic clock. Expect three final acknowledgements in `roundtrip` and zero in `truncated`. The two private traces are `$RUN/roundtrip/0001.json` and `$RUN/truncated/0001.json`. On any unexpected failure, stop and inspect those traces, the matching Harbor logs and exact project labels before another attempt.
+
+This fixture simulates the model, Fast tier and usage. The routing label `gpt-5.4` has no live provider behind it. A pass leaves `baseline_comparable=false`. It supplies no benchmark grade, billing proof or training data. Offline protocol tests and stand-in CLIs cannot establish native runtime parity.
+
 ## Validate before spending
 
 Set `PLAN` and `PACKAGE` to the private files. The following check may fetch pinned task packages into Harbor's cache. It rehashes the task contents, checks resources and lists separate verifier requirements without starting Docker, an agent or a model request.

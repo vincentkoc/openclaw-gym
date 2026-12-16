@@ -4,11 +4,12 @@ import asyncio
 import os
 import re
 import stat
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
+from time import monotonic_ns
 
 from harbor.environments.base import ExecResult, OutputCallback
 from harbor.environments.docker.docker import DockerEnvironment
@@ -41,6 +42,53 @@ class _Scope:
 
 
 _scope: ContextVar[_Scope] = ContextVar("harbor_trial")
+
+
+@dataclass(frozen=True)
+class ComposeAck:
+    project: str
+    container_id: str
+    compose_pid: int
+    turn: int
+    part: int
+    final: bool
+    sha256: str
+    observed_ns: int
+
+
+# Fixture only. The observer receives no payload, pipe or control future.
+compose_observer: ContextVar[Callable[[ComposeAck], None] | None] = ContextVar(
+    "compose_observer", default=None
+)
+
+
+def _ack_sink(process: asyncio.subprocess.Process) -> streaming.ObserveAck | None:
+    observer = compose_observer.get()
+    if observer is None:
+        return None
+    scope = _scope.get()
+    if not scope.terminal_bench or not isinstance(process, asyncio.subprocess.Process):
+        raise RuntimeError("expected a native evaluation exec")
+    (agent,) = scope.records
+    container = agent.container_id
+    if not container or agent.stopped.is_set():
+        raise RuntimeError("missing running agent for Compose observation")
+
+    def observed(turn: int, part: int, final: bool, digest: str) -> None:
+        observer(
+            ComposeAck(
+                agent.project,
+                container,
+                process.pid,
+                turn,
+                part,
+                final,
+                digest,
+                monotonic_ns(),
+            )
+        )
+
+    return observed
 
 
 @contextmanager
@@ -119,7 +167,12 @@ class ObservedDocker(DockerEnvironment):
                     raise RuntimeError("missing bridge pipes")
                 with streaming.replies(None):
                     async with asyncio.timeout(timeout_sec):
-                        await streaming.exchange(process.stdout, process.stdin, respond)
+                        await streaming.exchange(
+                            process.stdout,
+                            process.stdin,
+                            respond,
+                            on_ack=_ack_sink(process),
+                        )
                         return ExecResult(return_code=await process.wait())
             except BaseException:
                 await DockerEnvironment._terminate_process(process)
@@ -186,6 +239,26 @@ class ObservedDocker(DockerEnvironment):
             raise RuntimeError(
                 "expected a running main container in this Harbor project"
             )
+        if compose_observer.get() is not None:
+            if type(self) is not ObservedDocker or self.runtime().compose != (
+                "docker",
+                "compose",
+            ):
+                raise RuntimeError("native fixture requires Docker Compose")
+            limits = await self._observe(
+                "container",
+                "inspect",
+                "--format",
+                "{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}}",
+                fields[0],
+            )
+            if (
+                limits
+                != f"{int(resources.cpus * 10**9)} {resources.memory_mb * 1024**2}"
+            ):
+                raise RuntimeError(
+                    "Docker CPU or memory limit differs from the fixture"
+                )
         self.record.container_id, self.record.image_id = fields[:2]
 
     async def upload_dir(self, source_dir: Path | str, target_dir: str) -> None:

@@ -6,11 +6,13 @@ import struct
 from collections.abc import Callable, Coroutine, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from hashlib import sha256
 from typing import Any
 
 from openclaw_gym.episode import Send
 
 type Respond = Callable[[int, Send], Coroutine[Any, Any, None]]
+type ObserveAck = Callable[[int, int, bool, str], None]
 BLOCK = 64 * 1024
 FINAL = 1 << 31
 
@@ -29,7 +31,11 @@ def replies(respond: Respond | None) -> Generator[None]:
 
 
 async def exchange(
-    reader: asyncio.StreamReader, writer: asyncio.StreamWriter, respond: Respond
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+    respond: Respond,
+    *,
+    on_ack: ObserveAck | None = None,
 ) -> None:
     """Read controls even while a provider is stalled or the consumer is slow."""
     turn = part = 0
@@ -50,6 +56,9 @@ async def exchange(
             writer.write(struct.pack(">III", turn, part, size) + chunk)
             await writer.drain()
             await ack
+            if on_ack is not None:
+                # Only the matching control line below can resolve this block.
+                on_ack(turn, part, last, sha256(chunk).hexdigest())
 
     try:
         async with asyncio.TaskGroup() as group:

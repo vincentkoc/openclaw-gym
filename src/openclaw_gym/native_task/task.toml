@@ -1,0 +1,26 @@
+schema_version = "1.4"
+artifacts = ["/app/out"]
+
+[task]
+name = "openclaw-gym/native-parity"
+version = "1.0.0"
+
+[environment]
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+gpus = 0
+
+[agent]
+timeout_sec = 900
+
+[verifier]
+environment_mode = "separate"
+user = "node"
+timeout_sec = 60
+
+[verifier.environment]
+cpus = 1
+memory_mb = 4096
+storage_mb = 10240
+gpus = 0
