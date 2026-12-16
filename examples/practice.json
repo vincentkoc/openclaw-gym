@@ -30,7 +30,7 @@
       "task": {
         "source": "bundled",
         "name": "openclaw-gym/fruit-count",
-        "digest": "sha256:45669a7bf33b657d25d3bfceef4b0a2a51e3244459e00661c13f984db9007bb2",
+        "digest": "sha256:ae2dc12f22b63ebaa6aaa8b95a3770d209aaeec6b101b1df0d37c95ee812887a",
         "resources": {"cpus": 2, "memory_mb": 4096, "storage_mb": 10240, "gpus": 0},
         "reward_key": "reward"
       }

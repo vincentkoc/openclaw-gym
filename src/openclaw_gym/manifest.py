@@ -154,6 +154,9 @@ class Manifest(Record):
     schema_version: Literal["openclaw-gym/v1"]
     split: Literal["train", "evaluation"]
     harbor: Literal["0.27.0"]
+    artifact_transfer: Literal["safe-directory-modes-v1"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     openclaw: Package
     model: Model
     limits: Limits
