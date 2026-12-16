@@ -44,7 +44,7 @@ class Outcome(Record):
     def frame(self, key: str) -> "Frame":
         graded = self.status == "graded"
         reward = (self.rewards or {})[key] if graded else None
-        return Frame(None, reward, graded, not graded, self)
+        return Frame(None, reward, graded, not graded, self.model_copy(deep=True))
 
 
 class Frame(NamedTuple):
@@ -119,9 +119,14 @@ class Episode:
         return await self._next()
 
     async def _start_episode(self, stream: Stream | None) -> asyncio.Task[Frame]:
+        from openclaw_gym.harbor import HarborDriver
+
         if self._waiting:
             raise RuntimeError("another reset or step is in progress")
         await self.close()
+        # Keep the prior turns and outcome available for trace capture on refusal.
+        if isinstance(self.driver, HarborDriver):
+            self.driver.require_cleanup()
         self._ready: asyncio.Future[Payload] = (
             asyncio.get_running_loop().create_future()
         )
@@ -260,10 +265,8 @@ class Episode:
                 status="agent_failed" if self.turns else "setup_failed",
                 error_type=type(exc).__name__,
             )
-        if (
-            self.plan.incremental
-            and result.status == "graded"
-            and (not self.turns or self.turns[-1].response is None)
+        if result.status == "graded" and (
+            not self.turns or self.turns[-1].response is None
         ):
             self._halt = self._halt or "policy_failed"
         if self._halt:

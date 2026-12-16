@@ -203,7 +203,7 @@ class Trace(Record):
             "terminated": end.terminated,
             "truncated": end.truncated,
             "elapsed_ms": self.elapsed_ms,
-            "phase_ms": self.phase_ms,
+            "phase_ms": self.phase_ms.copy(),
             "environments": [
                 {
                     "image_id": e.image_id,
@@ -244,9 +244,9 @@ class Trace(Record):
                 "attempt": self.attempt,
                 "step": i,
                 "task": spec.task.digest,
-                "observation": turn.request,
-                "action": turn.response,
-                "next_observation": next_turn.request if next_turn else None,
+                "observation": deepcopy(turn.request),
+                "action": deepcopy(turn.response),
+                "next_observation": deepcopy(next_turn.request) if next_turn else None,
                 "reward": end.reward if last else 0.0,
                 "terminated": last and end.terminated,
                 "truncated": last and end.truncated,

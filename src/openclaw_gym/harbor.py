@@ -122,6 +122,14 @@ class HarborDriver:
         self.agent_logs: Path | None = None
         self.runtimes: list[Runtime] = []
 
+    @property
+    def cleanup_confirmed(self) -> bool:
+        return all(record.project_removed is True for record in self.runtimes)
+
+    def require_cleanup(self) -> None:
+        if not self.cleanup_confirmed:
+            raise RuntimeError("Harbor cleanup unconfirmed, reconcile before reset")
+
     def config(self) -> TrialConfig:
         model = self.plan.model
         name = f"gym-{uuid4().hex}"
@@ -166,6 +174,7 @@ class HarborDriver:
         )
 
     async def __call__(self, decide: Decide) -> Outcome:
+        self.require_cleanup()
         self.result = None
         self.agent_logs = None
         self.runtimes = []
