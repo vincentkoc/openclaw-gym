@@ -146,6 +146,10 @@ class Resources(Record):
     storage_mb: PositiveInt
     gpus: int = Field(ge=0, le=0)
 
+    def with_terminal_bench_limits(self) -> Self:
+        """Apply the same compute limits to each phase, preserving its storage."""
+        return self.model_copy(update={"cpus": 2.0, "memory_mb": 4096, "gpus": 0})
+
     @classmethod
     def declared(cls, env: EnvironmentConfig) -> Self:
         if env.tpu:
@@ -227,7 +231,7 @@ class Manifest(Record):
                 or self.model.service_tier != "priority"
                 or self.limits != REFERENCE_LIMITS
                 or any(
-                    (t.task.resources.cpus, t.task.resources.memory_mb) != (2, 4096)
+                    t.task.resources != t.task.resources.with_terminal_bench_limits()
                     for t in self.trials
                 )
             ):

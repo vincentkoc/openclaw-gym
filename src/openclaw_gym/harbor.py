@@ -9,6 +9,7 @@ from harbor.models.task.task import Task
 from harbor.models.trial.config import (
     AgentConfig,
     EnvironmentConfig,
+    ResourceMode,
     TaskConfig,
     TrialConfig,
 )
@@ -50,14 +51,20 @@ async def resolve_registry(plan: Manifest) -> list[dict[str, object]]:
             task = Task(batch.results[0].path)
             verified[ref] = await asyncio.to_thread(ref.verify, task)
         verifier = verified[ref]
-        rows.append(
-            {
-                "trial": spec.id,
-                "digest": ref.digest,
-                "agent_resources": ref.resources.model_dump(),
-                "verifier_resources": verifier.model_dump() if verifier else None,
-            }
-        )
+        row: dict[str, object] = {
+            "trial": spec.id,
+            "digest": ref.digest,
+            "agent_resources": ref.resources.model_dump(),
+            "verifier_resources": verifier.model_dump() if verifier else None,
+        }
+        if plan.evaluation:
+            row.update(
+                effective_agent_resources=ref.resources.with_terminal_bench_limits().model_dump(),
+                effective_verifier_resources=verifier.with_terminal_bench_limits().model_dump()
+                if verifier
+                else None,
+            )
+        rows.append(row)
     return rows
 
 
@@ -117,7 +124,17 @@ class HarborDriver:
         route = f"openai/{model.requested}"
         provider = {"apiKey": "local-gym", "baseUrl": "http://127.0.0.1/v1"}
         native: dict[str, object] = {"models": {"providers": {"openai": provider}}}
+        environment = EnvironmentConfig(
+            import_path="openclaw_gym.runtime:ObservedDocker", delete=True
+        )
         if self.plan.evaluation:
+            # Harbor copies this trial environment into the separate verifier.
+            limits = self.spec.task.resources.with_terminal_bench_limits()
+            environment.override_cpus = limits.cpus
+            environment.override_memory_mb = limits.memory_mb
+            environment.override_gpus = limits.gpus
+            environment.cpu_enforcement_policy = ResourceMode.LIMIT
+            environment.memory_enforcement_policy = ResourceMode.LIMIT
             provider["api"] = "openai-responses"
             settings = {
                 "agentRuntime": {"id": "openclaw"},
@@ -140,9 +157,7 @@ class HarborDriver:
                     **({"disable_web_search": True} if self.plan.evaluation else {}),
                 },
             ),
-            environment=EnvironmentConfig(
-                import_path="openclaw_gym.runtime:ObservedDocker", delete=True
-            ),
+            environment=environment,
         )
 
     async def __call__(self, decide: Decide) -> Outcome:
@@ -170,10 +185,18 @@ class HarborDriver:
         trial.agent.private = self.private
         trial.agent.decide = decide
 
+        def verify_declaration() -> None:
+            # Harbor applies overrides in place to the agent's task config.
+            # Check the declaration against the same bytes covered by the digest.
+            task = trial.task
+            if self.plan.evaluation:
+                task = Task(task.task_dir)
+            self.spec.task.verify(task)
+
         async def verify(event: TrialHookEvent) -> None:
             if event.lock.task.digest != self.spec.task.digest:
                 raise ValueError("Harbor lock does not match the requested task")
-            await asyncio.to_thread(self.spec.task.verify, trial.task)
+            await asyncio.to_thread(verify_declaration)
 
         agent_error = False
 

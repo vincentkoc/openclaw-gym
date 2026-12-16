@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 from harbor.publisher.packager import Packager
+from test_evaluation import evaluation
 
 from openclaw_gym.accounting import Turn
 from openclaw_gym.episode import Outcome
@@ -139,6 +140,22 @@ def test_resolve_registry_uses_harbor_cache_and_rehashes_task(tmp_path, monkeypa
         for row in result["resolved_registry_tasks"]
     ] == [("practice-1", "sha256:" + digest, 1), ("repeat", "sha256:" + digest, 1)]
     assert str(tmp_path) not in checked.stdout
+    assert "effective_verifier_resources" not in result["resolved_registry_tasks"][0]
+
+    frozen = evaluation()
+    frozen["trials"][0]["task"]["digest"] = "sha256:" + digest
+    profile = tmp_path / "frozen.json"
+    profile.write_text(json.dumps(frozen))
+    checked = cli("validate", profile, "--resolve-tasks")
+    assert checked.returncode == 0, checked.stderr
+    (row,) = json.loads(checked.stdout)["resolved_registry_tasks"]
+    assert row["verifier_resources"]["cpus"] == 1
+    assert row["agent_resources"] == row["effective_agent_resources"]
+    assert row["effective_verifier_resources"] == {
+        **row["verifier_resources"],
+        "cpus": 2,
+    }
+
     (cache / "instruction.md").write_text("changed")
     rejected = cli("validate", file, "--resolve-tasks")
     assert rejected.returncode == 2 and "digest mismatch" in rejected.stderr
