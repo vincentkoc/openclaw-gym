@@ -1,0 +1,140 @@
+"""HF Hub discovery, pinned downloads and training-only local loads."""
+
+import asyncio
+import json
+import subprocess
+import sys
+
+import pytest
+from harbor.models.job.config import DatasetConfig
+from harbor.models.task.task import Task
+from huggingface_hub import DatasetCard
+from openenv.harbor.tasks import resolve_task_dirs
+
+import openclaw_gym as gym
+from openclaw_gym.hub import export_practice, load_practice
+
+TASK = "tasks/fruit-count"
+FILES = {
+    "task.toml",
+    "instruction.md",
+    "environment/Dockerfile",
+    "environment/fruit.txt",
+    "tests/test.sh",
+}
+
+
+def test_hub_directory_works_with_both_native_loaders(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    root = tmp_path / "dataset"
+    export_practice(root)
+    card = DatasetCard.load(root / "README.md")
+    assert set(card.data.tags) == {"rl-environment", "harbor", "openenv"}
+    task_dir = root / TASK
+    assert not any(p.is_symlink() for p in root.rglob("*"))
+    assert {str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()} == {
+        "README.md",
+        *(f"{TASK}/{name}" for name in FILES),
+    }
+    assert resolve_task_dirs(str(root), refresh=True) == [task_dir]
+    dataset = DatasetConfig(path=root / "tasks")
+    (config,) = asyncio.run(dataset.get_task_configs())
+    assert config.path == task_dir
+    gym.Manifest.practice().trial().task.verify(Task(task_dir))
+    with pytest.raises(FileExistsError):
+        export_practice(root)
+
+
+def test_load_materializes_only_the_exact_training_task(tmp_path):
+    dataset, output = tmp_path / "hf", tmp_path / "local"
+    export_practice(dataset)
+    (dataset / TASK / "unrelated.txt").write_text("ignore me")
+    (dataset / "practice.json").write_text('{"split":"evaluation"}')
+    (dataset / TASK / "tests/test.sh").chmod(0o600)
+    plan = load_practice(dataset, output)
+    assert plan == gym.Manifest.load(output / "practice.json")
+    task = plan.trial().task
+    assert plan.split == "train" and task.source == "local"
+    assert task.digest == gym.Manifest.practice().trial().task.digest
+    plan.check_inputs(output / "tasks")
+    local = task.path(output / "tasks")
+    assert not (local / "unrelated.txt").exists()
+    assert (local / "tests/test.sh").stat().st_mode & 0o111
+    assert not any(p.is_symlink() for p in local.rglob("*"))
+    with pytest.raises(FileExistsError):
+        load_practice(dataset, output)
+
+
+@pytest.mark.parametrize("name", sorted(FILES))
+def test_changed_task_never_creates_a_run_plan(tmp_path, name):
+    dataset, output = tmp_path / "hf", tmp_path / "local"
+    export_practice(dataset)
+    (dataset / TASK / name).write_bytes(b"changed")
+    with pytest.raises(ValueError, match="practice"):
+        load_practice(dataset, output)
+    assert not output.exists()
+
+
+def test_hub_download_requires_a_commit_and_selects_only_task_files(
+    tmp_path, monkeypatch
+):
+    import huggingface_hub
+
+    dataset = tmp_path / "hf"
+    export_practice(dataset)
+    calls = []
+
+    def snapshot_download(**kwargs):
+        calls.append(kwargs)
+        return str(dataset)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
+    for rev in (None, "main", "0" * 39, "X" * 40):
+        with pytest.raises(ValueError, match="revision"):
+            load_practice("example/fruit", tmp_path / "bad", revision=rev)
+    assert not calls
+    plan = load_practice("example/fruit", tmp_path / "loaded", revision="a" * 40)
+    assert plan.split == "train"
+    (call,) = calls
+    assert call["repo_id"] == "example/fruit"
+    assert call["repo_type"] == "dataset" and call["revision"] == "a" * 40
+    assert set(call["allow_patterns"]) == {f"{TASK}/{name}" for name in FILES}
+
+
+def test_cli_hf_roundtrip_from_an_empty_directory(tmp_path, monkeypatch):
+    def run(*args):
+        proc = subprocess.run(
+            [sys.executable, "-m", "openclaw_gym", *args],
+            cwd=tmp_path,
+            text=True,
+            capture_output=True,
+            timeout=30,
+            check=True,
+        )
+        return json.loads(proc.stdout)
+
+    exported = run("hf", "dataset", "--output", "hub")
+    loaded = run("hf", "load", "hub", "--output", "local")
+    report = run("validate", "local/practice.json", "--tasks-dir", "local/tasks")
+    assert exported["task_digest"] == loaded["task_digest"]
+    assert report["manifest"] == loaded["manifest"]
+    assert report["order"] == ["practice-1"]
+
+    # Exercise the real Hub SDK offline with the usual symlink-backed cache.
+    revision = "a" * 40
+    cache = tmp_path / "cache"
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    monkeypatch.setenv("HF_HUB_CACHE", str(cache))
+    snapshot = cache / "datasets--example--fruit/snapshots" / revision
+    for name in FILES:
+        file = snapshot / TASK / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.symlink_to(tmp_path / "hub" / TASK / name)
+    downloaded = run(
+        "hf", "load", "example/fruit", "--revision", revision, "--output", "cached"
+    )
+    assert downloaded == loaded
+    assert not any(p.is_symlink() for p in (tmp_path / "cached").rglob("*"))
+    assert (
+        run("validate", "cached/practice.json", "--tasks-dir", "cached/tasks") == report
+    )
