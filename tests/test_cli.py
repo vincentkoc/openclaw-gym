@@ -156,6 +156,14 @@ def test_resolve_registry_uses_harbor_cache_and_rehashes_task(tmp_path, monkeypa
         "cpus": 2,
     }
 
+    frozen["evaluation"]["mode"] = "terminal-bench-task-native-2026-12-16"
+    profile.write_text(json.dumps(frozen))
+    checked = cli("validate", profile, "--resolve-tasks")
+    assert checked.returncode == 0, checked.stderr
+    (row,) = json.loads(checked.stdout)["resolved_registry_tasks"]
+    assert row["effective_agent_resources"] == row["agent_resources"]
+    assert row["effective_verifier_resources"] == row["verifier_resources"]
+
     (cache / "instruction.md").write_text("changed")
     rejected = cli("validate", file, "--resolve-tasks")
     assert rejected.returncode == 2 and "digest mismatch" in rejected.stderr

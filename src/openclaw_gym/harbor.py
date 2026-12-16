@@ -59,8 +59,12 @@ async def resolve_registry(plan: Manifest) -> list[dict[str, object]]:
         }
         if plan.evaluation:
             row.update(
-                effective_agent_resources=ref.resources.with_terminal_bench_limits().model_dump(),
-                effective_verifier_resources=verifier.with_terminal_bench_limits().model_dump()
+                effective_agent_resources=plan.evaluation.resources(
+                    ref.resources
+                ).model_dump(),
+                effective_verifier_resources=plan.evaluation.resources(
+                    verifier
+                ).model_dump()
                 if verifier
                 else None,
             )
@@ -128,11 +132,12 @@ class HarborDriver:
             import_path="openclaw_gym.runtime:ObservedDocker", delete=True
         )
         if self.plan.evaluation:
-            # Harbor copies this trial environment into the separate verifier.
-            limits = self.spec.task.resources.with_terminal_bench_limits()
-            environment.override_cpus = limits.cpus
-            environment.override_memory_mb = limits.memory_mb
-            environment.override_gpus = limits.gpus
+            if not self.plan.evaluation.task_native:
+                # Harbor copies these overrides into the separate verifier.
+                limits = self.plan.evaluation.resources(self.spec.task.resources)
+                environment.override_cpus = limits.cpus
+                environment.override_memory_mb = limits.memory_mb
+                environment.override_gpus = limits.gpus
             environment.cpu_enforcement_policy = ResourceMode.LIMIT
             environment.memory_enforcement_policy = ResourceMode.LIMIT
             provider["api"] = "openai-responses"

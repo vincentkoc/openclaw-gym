@@ -83,15 +83,30 @@ REFERENCE_EXPORTER = Exporter(
 )
 
 
+EvaluationMode = Literal[
+    "terminal-bench-2026-12-16", "terminal-bench-task-native-2026-12-16"
+]
+
+
 class Evaluation(Record):
     """Include the effective exporter and transport in the normalized plan."""
 
-    mode: Literal["terminal-bench-2026-12-16"]
+    mode: EvaluationMode
     exporter: Exporter = REFERENCE_EXPORTER
     transport: Literal["buffered-responses-to-sse", "incremental-sse"] = (
         "buffered-responses-to-sse"
     )
     baseline_comparable: Literal[False] = False
+
+    @property
+    def task_native(self) -> bool:
+        return self.mode == "terminal-bench-task-native-2026-12-16"
+
+    def resources(self, declared: "Resources") -> "Resources":
+        """Keep the historical profile's override separate from task declarations."""
+        if self.task_native:
+            return declared
+        return declared.model_copy(update={"cpus": 2.0, "memory_mb": 4096, "gpus": 0})
 
 
 class Model(Record):
@@ -145,10 +160,6 @@ class Resources(Record):
     memory_mb: PositiveInt
     storage_mb: PositiveInt
     gpus: int = Field(ge=0, le=0)
-
-    def with_terminal_bench_limits(self) -> Self:
-        """Apply the same compute limits to each phase, preserving its storage."""
-        return self.model_copy(update={"cpus": 2.0, "memory_mb": 4096, "gpus": 0})
 
     @classmethod
     def declared(cls, env: EnvironmentConfig) -> Self:
@@ -231,7 +242,7 @@ class Manifest(Record):
                 or self.model.service_tier != "priority"
                 or self.limits != REFERENCE_LIMITS
                 or any(
-                    t.task.resources != t.task.resources.with_terminal_bench_limits()
+                    t.task.resources != self.evaluation.resources(t.task.resources)
                     for t in self.trials
                 )
             ):

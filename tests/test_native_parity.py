@@ -30,6 +30,8 @@ from openclaw_gym.manifest import (
 from openclaw_gym.runtime import ComposeAck, ObservedDocker, compose_observer, observe
 from openclaw_gym.trace import Environment, Trace
 
+MODES = ("terminal-bench-2026-12-16", "terminal-bench-task-native-2026-12-16")
+
 
 def test_wrong_tarball_rejected_before_any_run(tmp_path, monkeypatch):
     for key in list(os.environ):
@@ -43,7 +45,8 @@ def test_wrong_tarball_rejected_before_any_run(tmp_path, monkeypatch):
     assert not output.exists()
 
 
-def test_local_task_uses_the_real_frozen_profile(tmp_path):
+@pytest.mark.parametrize("mode", MODES)
+def test_local_task_uses_the_selected_profile(tmp_path, mode):
     task, challenge = fixture.make_task(tmp_path)
     source = Task(task.path(tmp_path))
     assert (
@@ -52,10 +55,11 @@ def test_local_task_uses_the_real_frozen_profile(tmp_path):
     verifier = task.verify(source)
     assert verifier and verifier.cpus == 1
     for name in ("roundtrip", "truncated"):
-        plan = fixture.make_plan(task, name)
+        plan = fixture.make_plan(task, name, mode=mode)
         plan.check_inputs(tmp_path)
         assert plan.split == "evaluation" and plan.incremental
         assert plan.evaluation and not plan.evaluation.baseline_comparable
+        assert plan.evaluation.mode == mode
         assert plan.openclaw == REFERENCE_OPENCLAW
         assert plan.evaluation.exporter == REFERENCE_EXPORTER
         assert plan.node_version == "24.22.3" and plan.harbor == "0.27.0"
@@ -67,11 +71,11 @@ def test_local_task_uses_the_real_frozen_profile(tmp_path):
         assert cfg.agent.import_path == "openclaw_gym.agent:PolicyAgent"
         assert cfg.agent.kwargs["disable_web_search"]
         assert cfg.environment.import_path == "openclaw_gym.runtime:ObservedDocker"
-        assert cfg.environment.override_cpus == 2
         assert (
-            cfg.environment.override_memory_mb == 4096
-            and cfg.environment.override_gpus == 0
-        )
+            cfg.environment.override_cpus,
+            cfg.environment.override_memory_mb,
+            cfg.environment.override_gpus,
+        ) == ((2, 4096, 0) if mode == MODES[0] else (None, None, None))
 
     async def inspect_trial():
         trial = await Trial.create(cfg)
@@ -251,9 +255,12 @@ def test_stale_unrelated_and_terminal_controls_cannot_release_the_gate(monkeypat
 
 
 @pytest.mark.parametrize("limits", ["1000000000 4294967296", "2000000000 2147483648"])
-def test_native_fixture_rejects_wrong_engine_limits(tmp_path, monkeypatch, limits):
+@pytest.mark.parametrize("mode", MODES)
+def test_native_fixture_rejects_wrong_engine_limits(
+    tmp_path, monkeypatch, limits, mode
+):
     task, _ = fixture.make_task(tmp_path)
-    plan = fixture.make_plan(task, "roundtrip")
+    plan = fixture.make_plan(task, "roundtrip", mode=mode)
     driver = HarborDriver(plan, plan.trials[0], Path("unused"), tmp_path, tmp_path)
     container = "1" * 64
     monkeypatch.setattr(DockerEnvironment, "start", AsyncMock())
@@ -291,9 +298,12 @@ def test_native_fixture_rejects_wrong_engine_limits(tmp_path, monkeypatch, limit
     asyncio.run(check())
 
 
-def test_cleanup_requires_both_owned_projects_and_no_staging(tmp_path):
+@pytest.mark.parametrize("mode", MODES)
+def test_cleanup_requires_both_owned_projects_and_no_staging(tmp_path, mode):
     task, _ = fixture.make_task(tmp_path)
-    plan = fixture.make_plan(task, "truncated")
+    plan = fixture.make_plan(task, "truncated", mode=mode)
+    verifier_resources = task.verify(Task(task.path(tmp_path)))
+    assert verifier_resources and verifier_resources.cpus == 1
     agent, verifier = (
         Environment(
             project="example__" + name,
@@ -305,6 +315,8 @@ def test_cleanup_requires_both_owned_projects_and_no_staging(tmp_path):
         )
         for name, digit in (("env", "1"), ("verifier__trial", "2"))
     )
+    if mode == MODES[1]:
+        verifier = verifier.model_copy(update={"resources": verifier_resources})
     trace = Trace(
         schema_version="openclaw-gym/trace-v1",
         manifest=plan,
@@ -319,18 +331,19 @@ def test_cleanup_requires_both_owned_projects_and_no_staging(tmp_path):
         outcome=Outcome(status="setup_failed"),
         environments=(agent, verifier),
     )
-    fixture._check_projects(trace, plan, tmp_path)
+    fixture._check_projects(trace, plan, tmp_path, verifier_resources)
     for change in (
         {"project": "another__verifier__trial"},
         {"project_removed": None},
         {"containers_removed": False},
         {"container_id": agent.container_id},
+        {"resources": verifier.resources.model_copy(update={"cpus": 3})},
     ):
         bad = trace.model_copy(
             update={"environments": (agent, verifier.model_copy(update=change))}
         )
         with pytest.raises(ValueError, match="cleanup"):
-            fixture._check_projects(bad, plan, tmp_path)
+            fixture._check_projects(bad, plan, tmp_path, verifier_resources)
     (tmp_path / ".verifier-artifacts-test").mkdir()
     with pytest.raises(ValueError, match="cleanup"):
-        fixture._check_projects(trace, plan, tmp_path)
+        fixture._check_projects(trace, plan, tmp_path, verifier_resources)
