@@ -97,41 +97,47 @@ class HarborDriver:
         package: Path,
         output: Path,
         tasks_dir: Path | None = None,
+        *,
+        exporter_package: Path | None = None,
     ):
         if spec not in plan.trials:
             raise ValueError("trial is not in the manifest")
         self.plan, self.spec = plan, spec
         self.package = package.resolve()
+        self.exporter_package = exporter_package.resolve() if exporter_package else None
         self.output = output.resolve()
         self.tasks_dir = tasks_dir
         self.result: TrialResult | None = None
+        self.agent_logs: Path | None = None
         self.runtimes: list[Runtime] = []
 
     def config(self) -> TrialConfig:
         model = self.plan.model
         name = f"gym-{uuid4().hex}"
+        route = f"openai/{model.requested}"
+        provider = {"apiKey": "local-gym", "baseUrl": "http://127.0.0.1/v1"}
+        native: dict[str, object] = {"models": {"providers": {"openai": provider}}}
+        if self.plan.evaluation:
+            provider["api"] = "openai-responses"
+            settings = {
+                "agentRuntime": {"id": "openclaw"},
+                "params": {"serviceTier": model.service_tier},
+            }
+            native["agents"] = {"defaults": {"models": {route: settings}}}
         return TrialConfig(
             task=task_config(self.spec.task, self.tasks_dir),
             trial_name=name,
             trials_dir=self.output / name / "harbor",
             agent=AgentConfig(
                 import_path="openclaw_gym.agent:PolicyAgent",
-                model_name=f"openai/{model.requested}",
+                model_name=route,
                 max_timeout_sec=self.plan.limits.agent_sec,
                 override_setup_timeout_sec=self.plan.limits.setup_sec,
                 kwargs={
                     "version": self.plan.openclaw.version,
                     "reasoning_effort": model.thinking,
-                    "openclaw_config": {
-                        "models": {
-                            "providers": {
-                                "openai": {
-                                    "apiKey": "local-gym",
-                                    "baseUrl": "http://127.0.0.1/v1",
-                                }
-                            }
-                        }
-                    },
+                    "openclaw_config": native,
+                    **({"disable_web_search": True} if self.plan.evaluation else {}),
                 },
             ),
             environment=EnvironmentConfig(
@@ -141,20 +147,26 @@ class HarborDriver:
 
     async def __call__(self, decide: Decide) -> Outcome:
         self.result = None
+        self.agent_logs = None
         self.runtimes = []
         config = self.config()
         self.private = config.trials_dir.parent
         await asyncio.to_thread(self.private.mkdir, mode=0o700, parents=True)
         self.plan.check_runtime()
         try:
+            await asyncio.to_thread(
+                self.plan.check_exporter, self.exporter_package, required=True
+            )
             await asyncio.to_thread(self.plan.openclaw.verify, self.package)
             trial = await Trial.create(config)
         except (KeyError, tarfile.TarError, ExceptionGroup) as exc:
             return Outcome(status="setup_failed", error_type=type(exc).__name__)
         if not isinstance(trial.agent, PolicyAgent):
             raise TypeError("expected gym policy agent")
+        self.agent_logs = trial.paths.agent_dir
         trial.agent.plan = self.plan
         trial.agent.package = self.package
+        trial.agent.exporter_package = self.exporter_package
         trial.agent.private = self.private
         trial.agent.decide = decide
 

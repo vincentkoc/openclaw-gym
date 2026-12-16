@@ -10,11 +10,35 @@ BRIDGE = Path(__file__).with_name("bridge.mjs")
 EVENTS = ".openclaw/trajectory-exports/episode/events.jsonl"
 
 
-def launch(plan: Manifest, instruction: str, config: Payload) -> Payload:
+def launch(
+    plan: Manifest,
+    instruction: str,
+    config: Payload,
+    *,
+    workspace_writable: bool | None = None,
+) -> Payload:
     """Complete Harbor's config with an in-task Responses route and embedded harness."""
     model = plan.model.requested
     route = f"openai/{model}"
     defaults = config.setdefault("agents", {}).setdefault("defaults", {})
+    job = {
+        "package": plan.openclaw.model_dump(),
+        "nodeVersion": plan.node_version,
+        "thinking": plan.model.thinking,
+        "model": route,
+        "instruction": instruction,
+        "config": config,
+    }
+    if plan.evaluation:
+        if workspace_writable is None or "group:web" not in config.get("tools", {}).get(
+            "deny", []
+        ):
+            raise ValueError("expected workspace access and Harbor web tool denial")
+        if not workspace_writable:
+            defaults["skipBootstrap"] = True
+        # Harbor supplies the provider entry. Token reservations belong to the
+        # gateway and must not become model context or generation defaults.
+        return {**job, "evaluation": plan.evaluation.model_dump()}
     defaults.update(
         skipBootstrap=True,
         model={"primary": route},
@@ -36,13 +60,7 @@ def launch(plan: Manifest, instruction: str, config: Payload) -> Payload:
             }
         ],
     }
-    return {
-        "package": plan.openclaw.model_dump(),
-        "nodeVersion": plan.node_version,
-        "thinking": plan.model.thinking,
-        "instruction": instruction,
-        "config": config,
-    }
+    return job
 
 
 def as_stream(response: Payload) -> bytes:

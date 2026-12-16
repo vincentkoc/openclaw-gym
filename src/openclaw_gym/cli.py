@@ -35,7 +35,14 @@ async def _run(
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)
     code = 0
     for index, spec in enumerate(plan.trials, 1):
-        driver = HarborDriver(plan, spec, args.package, args.output, args.tasks_dir)
+        driver = HarborDriver(
+            plan,
+            spec,
+            args.package,
+            args.output,
+            args.tasks_dir,
+            exporter_package=args.exporter_package if plan.evaluation else None,
+        )
         env = Episode(plan, spec, driver)
         try:
             frame = await env.rollout(policies[index - 1])
@@ -82,6 +89,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         return 0
 
     plan = Manifest.model_validate_json(args.manifest.read_bytes())
+    plan.check_exporter(args.exporter_package, required=args.command == "run")
     plan.check_inputs(args.tasks_dir)
     if args.command == "validate":
         if args.package:
@@ -93,17 +101,19 @@ def _dispatch(args: argparse.Namespace) -> int:
 
             resolved = asyncio.run(resolve_registry(plan))
             pending = []
-        print(
-            json.dumps(
-                {
-                    "manifest": plan.digest,
-                    "order": [trial.id for trial in plan.trials],
-                    "package_checked": args.package is not None,
-                    "pending_registry_tasks": pending,
-                    "resolved_registry_tasks": resolved,
-                }
+        status = {
+            "manifest": plan.digest,
+            "order": [trial.id for trial in plan.trials],
+            "package_checked": args.package is not None,
+            "pending_registry_tasks": pending,
+            "resolved_registry_tasks": resolved,
+        }
+        if plan.evaluation:
+            status.update(
+                evaluation=plan.evaluation.model_dump(),
+                exporter_checked=args.exporter_package is not None,
             )
-        )
+        print(json.dumps(status))
         return 0
 
     policies: list[Decide]
@@ -151,6 +161,11 @@ def main() -> None:
         command.add_argument("manifest", type=Path)
         command.add_argument("--tasks-dir", type=Path)
         command.add_argument("--package", type=Path, required=command is run)
+        command.add_argument(
+            "--exporter-package",
+            type=Path,
+            help="pinned OpenClaw ATIF tarball for Terminal-Bench mode",
+        )
     run.add_argument("--output", type=Path, required=True, help="new private directory")
     run.add_argument("--gateway", help="full URL of a host-side Responses gateway")
     replay = commands.add_parser("replay", help="replay decision frames offline")

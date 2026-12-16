@@ -5,7 +5,7 @@ import json
 import tarfile
 from importlib.metadata import version
 from pathlib import Path
-from typing import Annotated, Literal, Self
+from typing import Annotated, ClassVar, Literal, Self
 
 from harbor.models.task.config import EnvironmentConfig
 from harbor.models.task.task import Task
@@ -28,6 +28,8 @@ class Record(BaseModel):
 
 
 class Package(Record):
+    name: ClassVar[str] = "openclaw"
+    build_record: ClassVar[str] = "package/dist/build-info.json"
     version: str = Field(pattern=r"^\d+\.\d+\.\d+(-[a-zA-Z0-9.-]+)?$")
     commit: str = Field(pattern=r"^[0-9a-f]{40}$")
     digest: Digest
@@ -39,29 +41,55 @@ class Package(Record):
                 "sha256:" + hashlib.file_digest(file, "sha256").hexdigest()
                 != self.digest
             ):
-                raise ValueError("OpenClaw package digest mismatch")
+                raise ValueError(f"{self.name} package digest mismatch")
             file.seek(0)
             with tarfile.open(fileobj=file, mode="r:gz") as archive:
                 records = []
-                for name in ("package/package.json", "package/dist/build-info.json"):
+                for name in ("package/package.json", self.build_record):
                     member = archive.getmember(name)
                     if not member.isfile() or member.size > 1024 * 1024:
-                        raise ValueError("invalid OpenClaw package metadata")
+                        raise ValueError(f"invalid {self.name} package metadata")
                     stream = archive.extractfile(member)
                     if stream is None:
-                        raise ValueError("missing OpenClaw package metadata")
+                        raise ValueError(f"missing {self.name} package metadata")
                     record = json.load(stream)
                     if not isinstance(record, dict):
-                        raise tarfile.ReadError("invalid OpenClaw metadata object")
+                        raise tarfile.ReadError(f"invalid {self.name} metadata object")
                     records.append(record)
         pkg, build = records
         if (
-            pkg["name"] != "openclaw"
+            pkg["name"] != self.name
             or pkg["version"] != self.version
             or build["version"] != self.version
             or build["commit"] != self.commit
         ):
-            raise ValueError("OpenClaw build identity mismatch")
+            raise ValueError(f"{self.name} build identity mismatch")
+
+
+class Exporter(Package):
+    name = "@openclaw/openclaw-atif"
+    build_record = "package/dist/benchmark-build.json"
+
+
+REFERENCE_OPENCLAW = Package(
+    version="2026.12.12",
+    commit="a424da71de98ccc4e0fc38523c971a1160fbce9a",
+    digest="sha256:6b219dc203757409aba79207d602c237685b747d59c1fc429d4402eb72f1ab50",
+)
+REFERENCE_EXPORTER = Exporter(
+    version="0.1.6",
+    commit="52f0726a3ae8a4e1ef35f622f7de7f1dbb6713bd",
+    digest="sha256:3e08269865e21d8e77e897196893457b25217a0e40f2dba9e3c26a50eb4fe776",
+)
+
+
+class Evaluation(Record):
+    """Include the effective exporter and transport in the normalized plan."""
+
+    mode: Literal["terminal-bench-2026-12-16"]
+    exporter: Exporter = REFERENCE_EXPORTER
+    transport: Literal["buffered-responses-to-sse"] = "buffered-responses-to-sse"
+    baseline_comparable: Literal[False] = False
 
 
 class Model(Record):
@@ -97,6 +125,17 @@ class Limits(Record):
         ):
             raise ValueError("total_tokens must cover one request reservation")
         return self
+
+
+REFERENCE_LIMITS = Limits(
+    agent_sec=900,
+    setup_sec=1200,
+    episode_sec=2700,
+    requests=80,
+    input_tokens_per_request=1_050_000,
+    output_tokens_per_request=16_384,
+    total_tokens=4_032_768,
+)
 
 
 class Resources(Record):
@@ -153,6 +192,9 @@ class TrialSpec(Record):
 class Manifest(Record):
     schema_version: Literal["openclaw-gym/v1"]
     split: Literal["train", "evaluation"]
+    evaluation: Evaluation | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     harbor: Literal["0.27.0"]
     artifact_transfer: Literal["safe-directory-modes-v1"] | None = Field(
         default=None, exclude_if=lambda value: value is None
@@ -170,6 +212,26 @@ class Manifest(Record):
 
     @model_validator(mode="after")
     def check_plan(self) -> Self:
+        if self.evaluation:
+            if self.split != "evaluation":
+                raise ValueError("the Terminal-Bench mode is evaluation only")
+            if (
+                self.openclaw != REFERENCE_OPENCLAW
+                or self.evaluation.exporter != REFERENCE_EXPORTER
+                or self.node_version != "24.22.3"
+                or self.artifact_transfer != "safe-directory-modes-v1"
+                or self.model.provider != "openai"
+                or self.model.thinking != "medium"
+                or self.model.service_tier != "priority"
+                or self.limits != REFERENCE_LIMITS
+                or any(
+                    (t.task.resources.cpus, t.task.resources.memory_mb) != (2, 4096)
+                    for t in self.trials
+                )
+            ):
+                raise ValueError(
+                    "plan disagrees with the frozen Terminal-Bench profile"
+                )
         if len({trial.id for trial in self.trials}) != len(self.trials):
             raise ValueError("trial IDs must be unique")
         for trial in self.trials:
@@ -184,6 +246,15 @@ class Manifest(Record):
             ):
                 raise ValueError("practice tasks are training only")
         return self
+
+    def check_exporter(self, path: Path | None, *, required: bool) -> None:
+        if self.evaluation is None:
+            if path is not None:
+                raise ValueError("--exporter-package requires Terminal-Bench mode")
+        elif path is not None:
+            self.evaluation.exporter.verify(path)
+        elif required:
+            raise ValueError("Terminal-Bench mode requires --exporter-package")
 
     @property
     def digest(self) -> str:
