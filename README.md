@@ -57,6 +57,7 @@ Both commands work offline. Expect four replay frames and three training rows. A
 | --- | --- |
 | Build a plan, run trials or step an episode | [Python API](docs/api.md) |
 | Pin local tasks or collect training rows | [Training examples](docs/training.md) |
+| Package or load a Hugging Face RL environment | [Hub guide](docs/huggingface.md) |
 | Use a training library | [Gymnasium](docs/training.md#gymnasium) · [Hugging Face Datasets](docs/training.md#hugging-face-datasets) · [OpenEnv](docs/training.md#hugging-face-openenv) · [Prime Intellect Verifiers](integrations/prime/README.md) |
 | Connect a gateway, check costs or diagnose a failed run | [Runtime guide](docs/runtime.md) |
 | Evaluate registry tasks or select a frozen Terminal-Bench profile | [Evaluation guide](docs/evaluation.md) |

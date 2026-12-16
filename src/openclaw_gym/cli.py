@@ -69,6 +69,23 @@ def run_command(
 
 
 def _dispatch(args: argparse.Namespace) -> int:
+    if args.command == "hf":
+        from openclaw_gym.hub import export_practice, load_practice
+
+        if args.action == "dataset":
+            task = export_practice(args.output)
+            print(json.dumps({"task_digest": task.digest}))
+        else:
+            source = Path(args.source)
+            if args.revision is not None or not source.is_dir():
+                source = args.source
+            plan = load_practice(source, args.output, revision=args.revision)
+            print(
+                json.dumps(
+                    {"manifest": plan.digest, "task_digest": plan.trial().task.digest}
+                )
+            )
+        return 0
     if args.command == "init":
         plan = Manifest.practice()
         plan.save(args.output, indent=2)
@@ -123,6 +140,22 @@ def _dispatch(args: argparse.Namespace) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(prog="openclaw-gym")
     commands = parser.add_subparsers(dest="command", required=True)
+    hf = commands.add_parser(
+        "hf", help="stage or load a Hugging Face practice environment"
+    )
+    actions = hf.add_subparsers(dest="action", required=True)
+    dataset = actions.add_parser(
+        "dataset", help="stage a Harbor dataset without uploading"
+    )
+    load = actions.add_parser(
+        "load", help="load an exact local or pinned Hub practice task"
+    )
+    load.add_argument("source", help="local dataset directory or Hub dataset ID")
+    load.add_argument("--revision", help="full dataset commit SHA for a Hub download")
+    for action in (dataset, load):
+        action.add_argument(
+            "--output", type=Path, required=True, help="new local directory"
+        )
     init = commands.add_parser("init", help="write the bundled practice plan offline")
     init.add_argument(
         "--output",
