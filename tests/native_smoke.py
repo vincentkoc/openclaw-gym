@@ -3,80 +3,60 @@
 import asyncio
 import json
 import os
-import signal
 import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from openclaw_gym._native import run_native
 from openclaw_gym.manifest import Manifest
-from openclaw_gym.policy import BRIDGE, EVENTS, as_stream, launch, practice
+from openclaw_gym.policy import EVENTS, practice
 from openclaw_gym.timing import read_events
 
 
 async def smoke(package_root: Path, root: Path, plan: Manifest) -> None:
-    config = {"tools": {"allow": ["read", "write"], "fs": {"workspaceOnly": True}}}
-    job = launch(
-        plan,
-        "Count pear lines in fruit.txt, write the result to out/count.txt.",
-        config,
-    )
-    job_path = root / "job.json"
-    job_path.touch(mode=0o600, exist_ok=False)
-    job_path.write_text(json.dumps(job))
     workspace = root / "workspace"
     workspace.mkdir()
     (workspace / "fruit.txt").write_text("pear\nlime\npear\n")
     (workspace / "out").mkdir()
     workspace.chmod(0o555)
-    child = await asyncio.create_subprocess_exec(
-        "node",
-        BRIDGE,
-        root,
-        package_root,
-        cwd=workspace,
-        env={"PATH": os.environ["PATH"], "HOME": str(root)},
-        stdout=asyncio.subprocess.PIPE,
-        start_new_session=True,
-    )
+
+    number = 0
+
+    async def decide(request):
+        nonlocal number
+        number += 1
+        assert number <= 3
+        assert request["reasoning"]["effort"] == plan.model.thinking
+        prior = [
+            item["encrypted_content"]
+            for item in request["input"]
+            if item.get("type") == "reasoning"
+        ]
+        assert prior == [f"opaque-{i}" for i in range(1, number)]
+        action = practice(request)
+        action["output"].insert(
+            0,
+            {
+                "type": "reasoning",
+                "id": f"rs_{number}",
+                "summary": [{"type": "summary_text", "text": "Check the count."}],
+                "encrypted_content": f"opaque-{number}",
+            },
+        )
+        return action
+
     try:
-        assert child.stdout
-        async with asyncio.timeout(120):
-            async for line in child.stdout:
-                marker, number = line.decode().strip().split()
-                assert marker == "gym-request" and number in {"1", "2", "3"}
-                request = json.loads((root / f"request-{number}.json").read_bytes())
-                assert request["reasoning"]["effort"] == plan.model.thinking
-                prior = [
-                    item["encrypted_content"]
-                    for item in request["input"]
-                    if item.get("type") == "reasoning"
-                ]
-                assert prior == [f"opaque-{i}" for i in range(1, int(number))]
-                action = practice(request)
-                action["output"].insert(
-                    0,
-                    {
-                        "type": "reasoning",
-                        "id": f"rs_{number}",
-                        "summary": [
-                            {"type": "summary_text", "text": "Check the count."}
-                        ],
-                        "encrypted_content": f"opaque-{number}",
-                    },
-                )
-                reply = as_stream(action)
-                temp = root / "reply.tmp"
-                temp.touch(mode=0o600, exist_ok=False)
-                temp.write_bytes(reply)
-                temp.rename(root / f"reply-{number}.sse")
-            assert await child.wait() == 0
+        runtime = await run_native(
+            plan,
+            decide,
+            package_root=package_root,
+            root=root,
+            workspace=workspace,
+            instruction="Count pear lines in fruit.txt, write the result to out/count.txt.",
+        )
     finally:
-        if child.returncode is None:
-            os.killpg(child.pid, signal.SIGTERM)
-            await child.wait()
         workspace.chmod(0o755)
-    runtime = json.loads((root / "runtime.json").read_bytes())
     assert runtime["jobAccess"] == {
         "uid": os.geteuid(),
         "gid": os.getegid(),
