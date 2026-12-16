@@ -5,7 +5,8 @@ from typing import Any, Literal
 
 from pydantic import NonNegativeInt
 
-from openclaw_gym.manifest import Manifest, Record
+from openclaw_gym._records import Record
+from openclaw_gym.manifest import Manifest
 
 
 class Usage(Record):

@@ -1,6 +1,5 @@
 import asyncio
 import threading
-from pathlib import Path
 
 import gymnasium as gym
 import pytest
@@ -12,7 +11,7 @@ from openclaw_gym.harbor import HarborDriver
 from openclaw_gym.manifest import Manifest
 from openclaw_gym.runtime import Runtime
 
-PLAN = Manifest.model_validate_json(Path("examples/practice.json").read_bytes())
+PLAN = Manifest.practice()
 REQUEST = {
     "model": PLAN.model.requested,
     "input": [{"type": "additional_tools", "tools": [{"name": "read"}]}],

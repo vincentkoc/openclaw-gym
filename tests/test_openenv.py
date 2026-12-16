@@ -1,5 +1,4 @@
 import asyncio
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,7 +9,7 @@ from openclaw_gym.manifest import Manifest
 from openclaw_gym.openenv import OpenClawAction, OpenClawEnvironment, create_app
 from openclaw_gym.trace import Trace
 
-PLAN = Manifest.model_validate_json(Path("examples/practice.json").read_bytes())
+PLAN = Manifest.practice()
 REQUEST = {
     "model": PLAN.model.requested,
     "input": [{"type": "additional_tools", "tools": [{"name": "read"}]}],

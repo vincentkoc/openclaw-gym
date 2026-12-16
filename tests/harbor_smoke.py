@@ -13,7 +13,7 @@ from openclaw_gym.manifest import Manifest
 from openclaw_gym.policy import practice
 from openclaw_gym.trace import Trace
 
-EXAMPLE = Path("examples/practice.json")
+EXAMPLE = Path(__file__).resolve().parents[1] / "examples/practice.json"
 
 
 def cli(*args):
@@ -39,7 +39,7 @@ def positive(package: Path, root: Path) -> Trace:
 
 
 async def control(package: Path, output: Path, mode: str) -> Trace:
-    plan = Manifest.model_validate_json(await asyncio.to_thread(EXAMPLE.read_bytes))
+    plan = await asyncio.to_thread(Manifest.practice)
     spec = plan.trials[0]
     driver = HarborDriver(plan, spec, package, output)
     async with Episode(plan, spec, driver) as env:

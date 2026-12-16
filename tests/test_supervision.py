@@ -1,12 +1,9 @@
 """Scope runtime evidence and post-teardown queries to one Harbor project."""
 
-import argparse
 import asyncio
-import io
-import json
 import sys
-from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from harbor.environments.docker.docker import DockerEnvironment
@@ -14,14 +11,14 @@ from harbor.trial.hooks import TrialEvent
 from harbor.trial.single_step import SingleStepTrial
 from harbor.trial.trial import Trial
 
-from openclaw_gym.cli import _practice, _run
+from openclaw_gym import run
 from openclaw_gym.episode import Episode, Outcome
 from openclaw_gym.harbor import HarborDriver
 from openclaw_gym.manifest import Manifest, Package
 from openclaw_gym.runtime import ObservedDocker, Runtime, observe
 from openclaw_gym.trace import Trace
 
-PLAN = Manifest.model_validate_json(Path("examples/practice.json").read_bytes())
+PLAN = Manifest.practice()
 CONTAINER = "1" * 64
 IMAGE = "sha256:" + "2" * 64
 
@@ -199,7 +196,7 @@ def test_async_reset_keeps_uncertain_attempt_until_cleanup(tmp_path, removed):
             with pytest.raises(RuntimeError, match="cleanup"):
                 await env.reset()
             with pytest.raises(RuntimeError, match="cleanup"):
-                await driver(_practice)
+                await driver(AsyncMock())
             assert Trace.capture(env) == previous
             assert [p.name for p in driver.output.iterdir()] == [previous.attempt]
             verifier.project_removed = True
@@ -210,7 +207,7 @@ def test_async_reset_keeps_uncertain_attempt_until_cleanup(tmp_path, removed):
 
 
 @pytest.mark.parametrize("removed", [False, None])
-def test_cli_stops_before_next_trial_with_unconfirmed_project(
+def test_run_stops_before_next_trial_with_unconfirmed_project(
     tmp_path, monkeypatch, removed
 ):
     first = PLAN.trials[0]
@@ -237,12 +234,12 @@ def test_cli_stops_before_next_trial_with_unconfirmed_project(
         return {"model": plan.model.resolved, "status": "completed", "output": []}
 
     monkeypatch.setattr(HarborDriver, "__call__", driver)
-    report = io.StringIO()
-    args = argparse.Namespace(
-        output=tmp_path, package=tmp_path / "unused", tasks_dir=None, gateway=None
+    result = asyncio.run(
+        run(plan, package="unused", output=tmp_path / "run", policy=sample)
     )
-    assert asyncio.run(_run(plan, args, report, [sample, sample])) == 1
+    assert not result.ok
     assert started == [first.id]
-    summary = json.loads(report.getvalue())
+    (trace,) = result.traces()
+    summary = trace.summary()
     assert summary["reward"] == 1
     assert summary["environments"][0]["project_removed"] is removed

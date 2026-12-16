@@ -10,19 +10,15 @@ from secrets import token_hex
 from typing import get_args
 
 from harbor.models.task.task import Task
-from harbor.publisher.packager import Packager
 
 from openclaw_gym import cli
 from openclaw_gym._parity_server import MODEL, serve
 from openclaw_gym.episode import Payload
 from openclaw_gym.manifest import (
     REFERENCE_EXPORTER,
-    REFERENCE_LIMITS,
     REFERENCE_OPENCLAW,
-    Evaluation,
     EvaluationMode,
     Manifest,
-    Model,
     Resources,
     TaskRef,
     TrialSpec,
@@ -38,14 +34,12 @@ def make_task(root: Path) -> tuple[TaskRef, str]:
     (task / "environment/challenge.txt").write_text(challenge + "\n")
     (task / "tests").chmod(0o755)
     (task / "tests/test.sh").chmod(0o755)
-    digest, _ = Packager.compute_content_hash(task)
-    return TaskRef(
-        source="local",
-        name=TASK,
-        digest="sha256:" + digest,
-        reward_key="reward",
-        resources=Resources(cpus=2, memory_mb=4096, storage_mb=10240, gpus=0),
-    ), challenge
+    ref = TaskRef.from_local(task)
+    if ref.name != TASK or ref.resources != Resources(
+        cpus=2, memory_mb=4096, storage_mb=10240, gpus=0
+    ):
+        raise ValueError("unexpected native fixture task or resources")
+    return ref, challenge
 
 
 def make_plan(
@@ -54,24 +48,12 @@ def make_plan(
     *,
     mode: EvaluationMode = "terminal-bench-2026-12-16",
 ) -> Manifest:
-    return Manifest(
-        schema_version="openclaw-gym/v1",
-        split="evaluation",
-        harbor="0.27.0",
-        evaluation=Evaluation(mode=mode, transport="incremental-sse"),
-        openclaw=REFERENCE_OPENCLAW,
-        node_version="24.22.3",
-        artifact_transfer="safe-directory-modes-v1",
-        model=Model(
-            provider="openai",
-            requested=MODEL,
-            resolved=MODEL,
-            thinking="medium",
-            service_tier="priority",
-        ),
-        limits=REFERENCE_LIMITS,
-        usd_per_million=None,
+    return Manifest.terminal_bench(
         trials=(TrialSpec(id=name, task=task),),
+        requested=MODEL,
+        resolved=MODEL,
+        mode=mode,
+        transport="incremental-sse",
     )
 
 
@@ -155,23 +137,20 @@ def run_case(
     if verifier_resources is None:
         raise ValueError("native fixture requires a separate verifier")
     manifest = args.output / f"{name}.json"
-    manifest.write_text(plan.model_dump_json(indent=2) + "\n")
+    plan.save(manifest, indent=2)
     output = args.output / name
     with (
         serve(challenge, truncated) as server,
         (args.output / f"{name}.jsonl").open("x") as log,
         redirect_stdout(log),
     ):
-        code = cli._dispatch(
-            argparse.Namespace(
-                command="run",
-                manifest=manifest,
-                package=args.package,
-                exporter_package=args.exporter_package,
-                tasks_dir=args.output,
-                gateway=server.url,
-                output=output,
-            )
+        code = cli.run_command(
+            plan,
+            package=args.package,
+            exporter_package=args.exporter_package,
+            tasks_dir=args.output,
+            gateway=server.url,
+            output=output,
         )
     trace = Trace.load(output / "0001.json")
     _check_projects(trace, plan, output, verifier_resources)

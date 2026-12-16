@@ -4,14 +4,13 @@ import json
 import shutil
 import subprocess
 import tarfile
-from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
 from openclaw_gym.manifest import PRACTICE, REFERENCE_EXPORTER, Manifest
 
-EXAMPLE = Path("examples/practice.json")
+from . import EXAMPLE
 
 
 def test_installed_cli_validates_packaged_task():
@@ -92,7 +91,7 @@ def test_checks_task_resources_and_verifier_bytes(tmp_path):
     ("package", "name", "build"),
     [
         (
-            Manifest.model_validate_json(EXAMPLE.read_bytes()).openclaw,
+            Manifest.load(EXAMPLE).openclaw,
             "openclaw",
             "build-info",
         ),
@@ -118,3 +117,29 @@ def test_checks_both_digest_and_build_metadata(tmp_path, package, name, build):
     path.write_bytes(b"changed")
     with pytest.raises(ValueError, match="digest"):
         candidate.verify(path)
+
+
+def test_pin_local_task_rechecks_content_and_split(tmp_path):
+    import openclaw_gym as gym
+
+    source = shutil.copytree(PRACTICE, tmp_path / "local/fruit")
+    config = source / "task.toml"
+    config.write_text(
+        config.read_text().replace("openclaw-gym/fruit-count", "local/fruit")
+    )
+    task = gym.TaskRef.from_local(source)
+    assert task.source == "local" and task.name == "local/fruit"
+    plan = gym.Manifest.practice().with_trials(gym.TrialSpec(id="one", task=task))
+    assert plan.trial().task == task
+    plan.check_inputs(tmp_path)
+    with pytest.raises(ValidationError, match="unique"):
+        plan.with_trials(plan.trial(), plan.trial())
+    with pytest.raises(ValidationError, match="evaluation only"):
+        plan.with_trials(
+            gym.TrialSpec(
+                id="eval", task=task.model_copy(update={"source": "registry"})
+            )
+        )
+    (source / "instruction.md").write_text("changed")
+    with pytest.raises(ValueError, match="digest"):
+        plan.check_inputs(tmp_path)

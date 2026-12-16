@@ -21,6 +21,7 @@ from openenv.core.env_server import (
 from openclaw_gym.episode import Episode, Frame, Payload
 from openclaw_gym.harbor import HarborDriver
 from openclaw_gym.manifest import Manifest
+from openclaw_gym.runner import make
 from openclaw_gym.training import TrainingSession, check_training_episode
 
 
@@ -59,7 +60,7 @@ class OpenClawEnvironment(Environment[OpenClawAction, OpenClawObservation, State
             request=frame.observation,
             terminated=frame.terminated,
             truncated=frame.truncated,
-            done=frame.terminated or frame.truncated,
+            done=frame.done,
             reward=frame.reward,
             outcome=frame.info.model_dump() if frame.info else None,
             metadata=metadata,
@@ -129,14 +130,15 @@ def main() -> None:
     parser.add_argument("--tasks-dir", type=Path)
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
-    plan = Manifest.model_validate_json(args.manifest.read_bytes())
+    plan = Manifest.load(args.manifest)
     if plan.split != "train" or len(plan.trials) != 1:
         parser.error("supply a training plan with one trial")
     plan.check_inputs(args.tasks_dir)
     plan.openclaw.verify(args.package)
-    spec = plan.trials[0]
-    driver = HarborDriver(plan, spec, args.package, args.output, args.tasks_dir)
-    app = create_app(Episode(plan, spec, driver))
+    episode = make(
+        plan, package=args.package, output=args.output, tasks_dir=args.tasks_dir
+    )
+    app = create_app(episode)
     args.output.mkdir(mode=0o700, parents=True)
     uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False)
 

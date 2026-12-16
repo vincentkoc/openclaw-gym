@@ -9,9 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 
-from harbor.publisher.packager import Packager
-
-from openclaw_gym.manifest import PRACTICE
+from openclaw_gym.manifest import PRACTICE, Manifest, TaskRef
 from openclaw_gym.policy import as_stream, practice
 from openclaw_gym.trace import Trace
 
@@ -42,7 +40,7 @@ class Trainer(BaseHTTPRequestHandler):
 
 
 def smoke(package: Path, root: Path, node_version: str | None = None):
-    data = json.loads(Path("examples/practice.json").read_text())
+    data = Manifest.practice().model_dump(mode="json")
     data["node_version"] = node_version
     data["artifact_transfer"] = "safe-directory-modes-v1"
     data["model"].update(provider="local", resolved=None, thinking="medium")
@@ -62,8 +60,7 @@ def smoke(package: Path, root: Path, node_version: str | None = None):
         .replace("[verifier]", '[verifier]\nenvironment_mode = "separate"')
         + "\n[verifier.environment]\ncpus = 1\nmemory_mb = 4096\nstorage_mb = 10240\ngpus = 0\n"
     )
-    digest, _ = Packager.compute_content_hash(local)
-    task.update(source="local", digest=f"sha256:{digest}")
+    data["trials"][0]["task"] = TaskRef.from_local(local).model_dump()
     plan = root / "plan.json"
     plan.write_text(json.dumps(data))
     with HTTPServer(("127.0.0.1", 0), Trainer) as server:

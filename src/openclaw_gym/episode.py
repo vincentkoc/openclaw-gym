@@ -8,11 +8,13 @@ from typing import Any, Literal, NamedTuple, Never, Self
 
 from pydantic import model_validator
 
+from openclaw_gym._records import Record
 from openclaw_gym.accounting import Turn, response_charge
-from openclaw_gym.manifest import Manifest, Record, TrialSpec
+from openclaw_gym.manifest import Manifest, TrialSpec
 
 Payload = dict[str, Any]
 Decide = Callable[[Payload], Awaitable[Payload]]
+Policy = Callable[[Payload], Payload | Awaitable[Payload]]
 Send = Callable[[bytes, bool], Awaitable[None]]
 Stream = Callable[[Payload, Send], Awaitable[tuple[Payload, bytes]]]
 Status = Literal[
@@ -53,6 +55,10 @@ class Frame(NamedTuple):
     terminated: bool
     truncated: bool
     info: Outcome | None
+
+    @property
+    def done(self) -> bool:
+        return self.terminated or self.truncated
 
 
 Driver = Callable[[Decide], Awaitable[Outcome]]
@@ -116,7 +122,7 @@ class Episode:
         await self._start_episode(None)
         return await self._next()
 
-    async def _start_episode(self, policy: Decide | None) -> asyncio.Task[Frame]:
+    async def _start_episode(self, policy: Policy | None) -> asyncio.Task[Frame]:
         from openclaw_gym.gateway import ResponsesPolicy
         from openclaw_gym.harbor import HarborDriver
 
@@ -162,8 +168,13 @@ class Episode:
             self._answer.set_result(deepcopy(action))
         return await self._next()
 
-    async def rollout(self, policy: Decide) -> Frame:
-        """Drive one episode, cancelling a pending sample when the agent stops."""
+    async def rollout(self, policy: Policy) -> Frame:
+        """Drive one episode. Use async policies for I/O so deadlines can cancel them."""
+
+        async def sample_action(request: Payload) -> Payload:
+            action = policy(request)
+            return await action if isinstance(action, Awaitable) else action
+
         async with self:
             task = await self._start_episode(policy)
             if self.plan.incremental:
@@ -171,7 +182,7 @@ class Episode:
             frame = await self._next()
             while frame.observation is not None:
                 assert self._answer is not None and self._task is not None
-                sample = asyncio.ensure_future(policy(frame.observation))
+                sample = asyncio.create_task(sample_action(frame.observation))
                 try:
                     await asyncio.wait(
                         (self._answer, sample), return_when=asyncio.FIRST_COMPLETED

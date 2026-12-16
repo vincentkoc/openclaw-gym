@@ -1,6 +1,5 @@
 import asyncio
 import json
-from pathlib import Path
 
 from harbor.models.trial.result import ExceptionInfo, TimingInfo
 from harbor.models.verifier.result import VerifierResult
@@ -12,7 +11,7 @@ from openclaw_gym.harbor import HarborDriver, outcome, task_config
 from openclaw_gym.manifest import Manifest
 from openclaw_gym.runtime import ObservedDocker
 
-PLAN = Manifest.model_validate_json(Path("examples/practice.json").read_bytes())
+PLAN = Manifest.practice()
 SPEC = PLAN.trials[0]
 
 

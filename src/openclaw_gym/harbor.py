@@ -118,6 +118,7 @@ class HarborDriver:
         self.exporter_package = exporter_package.resolve() if exporter_package else None
         self.output = output.resolve()
         self.tasks_dir = tasks_dir
+        self._task = task_config(spec.task, tasks_dir)
         self.result: TrialResult | None = None
         self.agent_logs: Path | None = None
         self.runtimes: list[Runtime] = []
@@ -155,7 +156,7 @@ class HarborDriver:
             }
             native["agents"] = {"defaults": {"models": {route: settings}}}
         return TrialConfig(
-            task=task_config(self.spec.task, self.tasks_dir),
+            task=self._task.model_copy(),
             trial_name=name,
             trials_dir=self.output / name / "harbor",
             agent=AgentConfig(

@@ -4,7 +4,6 @@ import asyncio
 import json
 import os
 import stat
-from pathlib import Path
 
 import pytest
 from harbor.environments.base import ExecResult
@@ -15,7 +14,7 @@ from openclaw_gym.agent import ROOT, PolicyAgent
 from openclaw_gym.harbor import HarborDriver
 from openclaw_gym.manifest import Manifest
 
-PLAN = Manifest.model_validate_json(Path("examples/practice.json").read_bytes())
+PLAN = Manifest.practice()
 
 
 @pytest.mark.parametrize("mask", [0o022, 0o077])

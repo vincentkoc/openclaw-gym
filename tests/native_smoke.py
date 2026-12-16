@@ -95,7 +95,7 @@ async def smoke(package_root: Path, root: Path, plan: Manifest) -> None:
 
 if __name__ == "__main__":
     with TemporaryDirectory() as directory:
-        data = json.loads(Path("examples/practice.json").read_bytes())
+        data = Manifest.practice().model_dump(mode="json")
         data["model"]["thinking"] = "medium"
         version = subprocess.check_output(
             ["node", "-p", "process.versions.node"], text=True

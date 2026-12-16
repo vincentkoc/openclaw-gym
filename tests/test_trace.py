@@ -1,6 +1,5 @@
 import asyncio
 import json
-from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -12,7 +11,7 @@ from openclaw_gym.manifest import Manifest
 from openclaw_gym.timing import read_events
 from openclaw_gym.trace import Trace
 
-PLAN = Manifest.model_validate_json(Path("examples/practice.json").read_bytes())
+PLAN = Manifest.practice()
 REQUEST = {
     "model": PLAN.model.requested,
     "max_output_tokens": 1024,
@@ -62,6 +61,8 @@ def test_private_roundtrip_offline_replay_and_export(tmp_path):
     initial, step, end = loaded.replay()
     assert initial.observation == REQUEST
     assert step.observation and len(step.observation["input"][0]) == 1_400_000
+    assert not initial.done and not step.done
+    assert loaded.final == end and end.done
     assert end.reward == 0 and end.terminated and not end.truncated
     assert end.info and end.info.rewards == {"reward": 0, "aux": 2}
     step.observation.clear()
