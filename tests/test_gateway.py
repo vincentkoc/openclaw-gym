@@ -1,8 +1,6 @@
 """Exercise real loopback HTTP and the same rollout the command line uses."""
 
-import argparse
 import asyncio
-import io
 import json
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -11,7 +9,7 @@ import httpx
 import pytest
 
 from openclaw_gym.accounting import accounting
-from openclaw_gym.cli import _run
+from openclaw_gym.cli import run_command
 from openclaw_gym.episode import Episode, Outcome, Payload
 from openclaw_gym.gateway import ResponsesPolicy
 from openclaw_gym.harbor import HarborDriver
@@ -196,7 +194,7 @@ def test_receipt_identity_is_local_to_a_rollout_and_missing_cache_is_unknown(
 
 @pytest.mark.parametrize("mime", ["application/json", "text/event-stream"])
 def test_buffered_reused_receipt_holds_only_second_turn_and_stops_plan(
-    tmp_path, monkeypatch, mime
+    tmp_path, monkeypatch, mime, capsys
 ):
     first = DATA["trials"][0]
     plan = Manifest.model_validate_json(
@@ -223,19 +221,20 @@ def test_buffered_reused_receipt_holds_only_second_turn_and_stops_plan(
 
     monkeypatch.setattr(ResponsesPolicy, "_request", gateway)
     monkeypatch.setattr(HarborDriver, "__call__", trial)
-    args = argparse.Namespace(
-        package=tmp_path, output=tmp_path, tasks_dir=None, gateway="local"
+    output = tmp_path / "run"
+    assert (
+        run_command(
+            plan, package=tmp_path, output=output, gateway="http://127.0.0.1/responses"
+        )
+        == 1
     )
-    policy = ResponsesPolicy("http://127.0.0.1/responses")
-    report = io.StringIO()
-    assert asyncio.run(_run(plan, args, report, [policy, policy])) == 1
     assert len(calls) == 2 and delivered == [RESPONSE]
-    assert not (tmp_path / "0002.json").exists()
-    trace = Trace.load(tmp_path / "0001.json")
+    assert not (output / "0002.json").exists()
+    trace = Trace.load(output / "0001.json")
     assert trace.outcome.status == "invalid_response"
     assert trace.turns[-1].response is None
     assert list(trace.replay())[-1].reward is None
-    totals = json.loads(report.getvalue())["accounting"]
+    totals = json.loads(capsys.readouterr().out)["accounting"]
     assert totals == trace.summary()["accounting"]
     assert totals["held_requests"] == 1 and totals["held_tokens"] == 65536 + 64
     assert totals["reserved_tokens"] == 2 * 65536 + 32 + 64
@@ -281,7 +280,7 @@ def test_explicit_gateway_url(url):
 
 @pytest.mark.parametrize("mode", ["timeout", "policy_failed", "budget_exhausted"])
 def test_gateway_plan_does_not_submit_next_trial_on_uncertainty(
-    tmp_path, monkeypatch, mode
+    tmp_path, monkeypatch, mode, capsys
 ):
     first = DATA["trials"][0]
     plan = Manifest.model_validate_json(
@@ -307,13 +306,18 @@ def test_gateway_plan_does_not_submit_next_trial_on_uncertainty(
         return dict(RESPONSE, usage={"input_tokens": 100000, "output_tokens": 2})
 
     monkeypatch.setattr(HarborDriver, "__call__", run_trial)
-    args = argparse.Namespace(
-        package=tmp_path, output=tmp_path, tasks_dir=None, gateway="local"
+    monkeypatch.setattr(
+        ResponsesPolicy, "__call__", lambda self, request: policy(request)
     )
-    report = io.StringIO()
-    assert asyncio.run(_run(plan, args, report, [policy, policy])) == 1
+    output = tmp_path / "run"
+    assert (
+        run_command(
+            plan, package=tmp_path, output=output, gateway="http://127.0.0.1/responses"
+        )
+        == 1
+    )
     assert len(submitted) == 1 and cleaned == [first["id"]]
-    assert not (tmp_path / "0002.json").exists()
-    summary = json.loads(report.getvalue())
+    assert not (output / "0002.json").exists()
+    summary = json.loads(capsys.readouterr().out)
     assert summary["status"] == mode
     assert summary["accounting"]["held_tokens"] == 69632

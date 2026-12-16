@@ -1,5 +1,6 @@
 """The public Python surface also works outside a source checkout."""
 
+import asyncio
 import json
 import subprocess
 import sys
@@ -47,9 +48,9 @@ def test_installed_cli_creates_an_offline_plan(tmp_path):
 
 
 def test_trial_selection_is_explicit_and_rejects_unknown_ids():
-    data = json.loads(EXAMPLE.read_text())
-    data["trials"].insert(0, dict(data["trials"][0], id="first"))
-    plan = gym.Manifest.model_validate_json(json.dumps(data))
+    plan = gym.Manifest.practice()
+    first = gym.TrialSpec(id="first", task=plan.trial().task)
+    plan = plan.with_trials(first, plan.trial())
     assert plan.trial("practice-1") == plan.trials[1]
     with pytest.raises(ValueError, match="trial_id"):
         plan.trial()
@@ -74,3 +75,173 @@ for name in ("gymnasium", "openenv", "datasets", "openclaw_gym.harbor"):
         cwd=tmp_path,
         check=True,
     )
+
+
+def test_make_binds_the_same_trial_to_harbor_without_launching(tmp_path):
+    from openclaw_gym.harbor import HarborDriver
+
+    practice = gym.Manifest.practice()
+    second = gym.TrialSpec(id="second", task=practice.trial().task)
+    plan = practice.with_trials(practice.trial(), second)
+    root = tmp_path / "runs"
+    env = gym.make(plan, package="openclaw.tgz", output=root, trial_id="second")
+    assert isinstance(env, gym.Episode)
+    assert isinstance(env.driver, HarborDriver)
+    assert env.driver.plan is env.plan is plan
+    assert env.driver.spec is env.trial is plan.trial("second")
+    assert env.driver.output == root
+    assert env.driver.config().task is not env.driver.config().task
+    assert not root.exists()
+
+
+def test_run_is_serial_private_and_returns_lazy_traces(tmp_path, monkeypatch):
+    from openclaw_gym.harbor import HarborDriver
+
+    plan = gym.Manifest.practice()
+    second = gym.TrialSpec(id="second", task=plan.trial().task)
+    plan = plan.with_trials(plan.trial(), second)
+    events = []
+
+    async def trial(self, decide):
+        self.private = self.output / self.spec.id
+        events.append(self.spec.id)
+        await decide({"model": plan.model.requested, "input": ["private"]})
+        return gym.Outcome(status="graded", reward_valid=True, rewards={"reward": 0.0})
+
+    def policy_for(name):
+        async def policy(request):
+            events.append(name)
+            return {"model": plan.model.resolved, "status": "completed", "output": []}
+
+        return policy
+
+    monkeypatch.setattr(HarborDriver, "__call__", trial)
+    root = tmp_path / "run"
+    policies = {"second": policy_for("B"), "practice-1": policy_for("A")}
+    result = asyncio.run(gym.run(plan, package="unused", output=root, policy=policies))
+    assert events == ["practice-1", "A", "second", "B"]
+    assert result.ok
+    assert result.trace_paths == (root / "0001.json", root / "0002.json")
+    assert root.stat().st_mode & 0o777 == 0o700
+    assert all(path.stat().st_mode & 0o777 == 0o600 for path in result.trace_paths)
+    assert [trace.summary()["reward"] for trace in result.traces()] == [0.0, 0.0]
+    with pytest.raises(FileExistsError):
+        asyncio.run(gym.run(plan, package="unused", output=root, policy=policies))
+    assert len(events) == 4
+
+
+def test_ambiguous_policies_are_rejected_before_the_first_attempt(tmp_path):
+    data = json.loads(EXAMPLE.read_text())
+    data["model"].update(provider="trainer", resolved=None)
+    data["trials"].append(dict(data["trials"][0], id="second"))
+    plan = gym.Manifest.model_validate_json(json.dumps(data))
+    output = tmp_path / "run"
+    endpoint = gym.ResponsesPolicy("http://127.0.0.1/responses")
+    for policy in (
+        None,
+        endpoint,
+        {"practice-1": endpoint},
+        {"practice-1": endpoint, "unexpected": endpoint},
+    ):
+        with pytest.raises(ValueError, match="policy|policies"):
+            asyncio.run(gym.run(plan, package="unused", output=output, policy=policy))
+        assert not output.exists()
+
+
+def test_make_requires_task_root_before_binding_a_local_trial(tmp_path):
+    plan = gym.Manifest.practice()
+    task = gym.TaskRef.from_local(plan.trial().task.path(None))
+    plan = plan.with_trials(gym.TrialSpec(id="local", task=task))
+    with pytest.raises(ValueError, match="tasks.dir"):
+        gym.make(plan, package="unused", output=tmp_path / "unused")
+
+
+def test_builtin_and_immediate_policies_use_the_same_rollout(tmp_path, monkeypatch):
+    from openclaw_gym.harbor import HarborDriver
+
+    plan = gym.Manifest.practice()
+
+    async def trial(self, decide):
+        self.private = self.output / self.spec.id
+        action = await decide(
+            {"model": plan.model.requested, "input": [{"type": "message"}]}
+        )
+        assert action["output"][0]["name"] == "read"
+        return gym.Outcome(status="graded", rewards={"reward": 1}, reward_valid=True)
+
+    monkeypatch.setattr(HarborDriver, "__call__", trial)
+    for i, policy in enumerate(
+        (None, gym.practice, lambda request: gym.practice(request))
+    ):
+        result = asyncio.run(
+            gym.run(plan, package="unused", output=tmp_path / str(i), policy=policy)
+        )
+        assert result.ok
+        (trace,) = result.traces()
+        assert trace.outcome.status == "graded"
+
+
+def test_run_cancellation_joins_cleanup_and_keeps_unanswered_trace(
+    tmp_path, monkeypatch
+):
+    from openclaw_gym.harbor import HarborDriver
+
+    plan = gym.Manifest.practice()
+    output = tmp_path / "cancelled"
+    events = []
+
+    async def trial(self, decide):
+        self.private = self.output / self.spec.id
+        try:
+            await decide({"model": plan.model.requested})
+        finally:
+            await asyncio.sleep(0)
+            events.append("driver closed")
+
+    async def exercise():
+        sampling = asyncio.Event()
+
+        async def policy(request):
+            sampling.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                events.append("sample cancelled")
+
+        task = asyncio.create_task(
+            gym.run(plan, package="unused", output=output, policy=policy)
+        )
+        async with asyncio.timeout(5):
+            await sampling.wait()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+    monkeypatch.setattr(HarborDriver, "__call__", trial)
+    asyncio.run(exercise())
+    assert events == ["sample cancelled", "driver closed"]
+    trace = gym.Trace.load(output / "0001.json")
+    assert trace.outcome.status == "cancelled"
+    assert trace.summary()["accounting"]["held_requests"] == 1
+    assert not list(trace.transitions())
+
+
+def test_python_and_module_cli_validate_the_same_pins_offline(tmp_path):
+    plan = gym.Manifest.practice()
+    local = tmp_path / "plan.json"
+    plan.save(local)
+    checked = subprocess.run(
+        [sys.executable, "-m", "openclaw_gym", "validate", local],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    report = asyncio.run(gym.validate(plan))
+    assert report == json.loads(checked.stdout)
+    assert report["package_checked"] is False
+    assert report["pending_registry_tasks"] == []
+    invalid = tmp_path / "bad.tgz"
+    invalid.write_bytes(b"wrong package")
+    with pytest.raises(ValueError, match="digest"):
+        asyncio.run(gym.validate(plan, package=invalid))

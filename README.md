@@ -2,7 +2,7 @@
 
 Run reproducible OpenClaw training and evaluation episodes on [Harbor](https://github.com/harbor-framework/harbor) tasks. Python 3.12 or later is required.
 
-Use `from openclaw_gym import Manifest` and `Manifest.practice()` in Python. Use `openclaw-gym init` to write the bundled practice plan in a new directory. Check it with `openclaw-gym validate practice.json` before you start Docker.
+Start with the [Python API](docs/api.md). Use `openclaw-gym init` to write the bundled practice plan in a new directory. Check it with `openclaw-gym validate practice.json` before you start Docker.
 
 ## Run the secretless example
 

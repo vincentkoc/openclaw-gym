@@ -144,16 +144,13 @@ def run_case(
         (args.output / f"{name}.jsonl").open("x") as log,
         redirect_stdout(log),
     ):
-        code = cli._dispatch(
-            argparse.Namespace(
-                command="run",
-                manifest=manifest,
-                package=args.package,
-                exporter_package=args.exporter_package,
-                tasks_dir=args.output,
-                gateway=server.url,
-                output=output,
-            )
+        code = cli.run_command(
+            plan,
+            package=args.package,
+            exporter_package=args.exporter_package,
+            tasks_dir=args.output,
+            gateway=server.url,
+            output=output,
         )
     trace = Trace.load(output / "0001.json")
     _check_projects(trace, plan, output, verifier_resources)

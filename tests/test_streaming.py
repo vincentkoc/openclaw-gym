@@ -507,13 +507,12 @@ def test_bare_cr_dispatches_without_waiting_for_another_byte():
 def test_uncertain_gateway_turn_stops_the_plan_and_survives_replay(
     tmp_path, monkeypatch, fault
 ):
-    from argparse import Namespace
     from contextlib import asynccontextmanager
-    from io import StringIO
 
     import httpx
 
-    from openclaw_gym.cli import _run
+    from openclaw_gym import run
+    from openclaw_gym.manifest import Exporter
     from openclaw_gym.trace import Trace
 
     raw = evaluation()
@@ -551,23 +550,28 @@ def test_uncertain_gateway_turn_stops_the_plan_and_survives_replay(
 
     monkeypatch.setattr(ResponsesPolicy, "_request", gateway)
     monkeypatch.setattr(HarborDriver, "__call__", driver)
-    report = StringIO()
-    args = Namespace(
-        package=tmp_path,
-        output=tmp_path,
-        tasks_dir=None,
-        exporter_package=tmp_path,
-        gateway="local",
+    monkeypatch.setattr(Exporter, "verify", lambda self, path: None)
+    output = tmp_path / "run"
+    policies = {
+        spec.id: ResponsesPolicy("http://127.0.0.1/responses") for spec in p.trials
+    }
+    result = asyncio.run(
+        run(
+            p,
+            package=tmp_path,
+            output=output,
+            exporter_package=tmp_path,
+            policy=policies,
+        )
     )
-    policy = ResponsesPolicy("http://127.0.0.1/responses")
-    assert asyncio.run(_run(p, args, report, [policy, policy])) == 1
-    summary = json.loads(report.getvalue())
+    assert not result.ok and result.trace_paths == (output / "0001.json",)
+    (trace,) = result.traces()
+    summary = trace.summary()
     assert summary["evaluation"]["transport"] == "incremental-sse"
     assert summary["evaluation"]["baseline_comparable"] is False
     assert summary["accounting"]["held_requests"] == 1
     assert summary["accounting"]["held_tokens"] == 1_066_384
-    assert not (tmp_path / "0002.json").exists()
-    trace = Trace.load(tmp_path / "0001.json")
+    assert not (output / "0002.json").exists()
     assert list(trace.replay())[-1].truncated and trace.turns[-1].response is None
     with pytest.raises(ValueError, match="evaluation episodes"):
         list(trace.transitions())
