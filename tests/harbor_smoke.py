@@ -1,0 +1,74 @@
+"""Opt-in end-to-end checks. Only the policy changes between grader controls."""
+
+import asyncio
+import json
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from openclaw_gym.episode import Episode
+from openclaw_gym.harbor import HarborDriver
+from openclaw_gym.manifest import Manifest
+from openclaw_gym.policy import practice
+
+
+async def smoke(plan: Manifest, package: Path, output: Path, mode: str) -> None:
+    spec = plan.trials[0]
+    driver = HarborDriver(plan, spec, package, output)
+    async with Episode(plan, spec, driver) as env:
+        frame = await env.reset()
+        while frame.observation is not None:
+            if mode == "cancel":
+                break
+            reply = practice(frame.observation)
+            if mode == "wrong" and reply["id"] == "resp_write":
+                reply["output"][0]["arguments"] = json.dumps(
+                    {"path": "out/count.txt", "content": "0\n"}
+                )
+            frame = await env.step(reply)
+
+    assert env.outcome is not None
+    print(
+        mode,
+        env.outcome.status,
+        env.outcome.error_type,
+        env.elapsed_ms,
+        driver.runtimes,
+    )
+    assert len(driver.runtimes) == 1
+    record = driver.runtimes[0]
+    assert record.image_id and record.containers_removed
+    if mode == "cancel":
+        assert env.outcome.status == "cancelled"
+        assert len(env.turns) == 1 and env.turns[0].response is None
+        return
+
+    score = 1.0 if mode == "correct" else 0.0
+    assert frame.terminated and not frame.truncated and frame.reward == score
+    assert driver.result and driver.result.verifier_result
+    assert driver.result.verifier_result.rewards == {"reward": score}
+    assert driver.result.agent_result and driver.result.agent_result.metadata
+    metadata = driver.result.agent_result.metadata
+    assert metadata["uid"] != 0 and not metadata["workspace_writable"]
+    assert metadata["runtime"]["requests"] == len(env.turns) == 3
+    assert metadata["runtime"]["exported"]
+    events = [
+        json.loads(line)
+        for line in (driver.private / "events.jsonl").read_bytes().splitlines()
+    ]
+    calls = [
+        e["data"]["name"]
+        for e in events
+        if e["source"] == "runtime" and e["type"] == "tool.call"
+    ]
+    assert calls == ["read", "write"]
+    print("Harbor grade", score, "native calls", calls, "non-root, workspace read-only")
+
+
+if __name__ == "__main__":
+    plan = Manifest.model_validate_json(Path("examples/practice.json").read_bytes())
+    for mode in (
+        ["correct", "wrong", "cancel"] if "--controls" in sys.argv else ["correct"]
+    ):
+        with TemporaryDirectory() as directory:
+            asyncio.run(smoke(plan, Path(sys.argv[1]), Path(directory), mode))

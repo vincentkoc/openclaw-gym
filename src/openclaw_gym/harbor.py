@@ -1,0 +1,153 @@
+"""Use Harbor's trial lifecycle for both training and held-out evaluations."""
+
+import asyncio
+import tarfile
+from pathlib import Path
+from uuid import uuid4
+
+from harbor.models.trial.config import (
+    AgentConfig,
+    EnvironmentConfig,
+    TaskConfig,
+    TrialConfig,
+)
+from harbor.models.trial.result import TrialResult
+from harbor.trial.hooks import TrialEvent, TrialHookEvent
+from harbor.trial.trial import Trial
+
+from openclaw_gym.agent import PolicyAgent
+from openclaw_gym.episode import Decide, Outcome, Status
+from openclaw_gym.manifest import Manifest, TaskRef, TrialSpec
+from openclaw_gym.runtime import Runtime, runtimes
+
+
+def task_config(task: TaskRef, tasks_dir: Path | None) -> TaskConfig:
+    if task.source == "registry":
+        return TaskConfig(name=task.name, ref=task.digest)
+    return TaskConfig(path=task.path(tasks_dir))
+
+
+def outcome(result: TrialResult, agent_error: bool) -> Outcome:
+    rewards = result.verifier_result.rewards if result.verifier_result else None
+    error = result.exception_info.exception_type if result.exception_info else None
+    status: Status
+    if error and error.endswith("TimeoutError"):
+        status = "timeout"
+    elif not result.agent_execution:
+        status = "setup_failed"
+    elif error:
+        status = (
+            "agent_failed"
+            if agent_error or result.verifier is None
+            else "verifier_failed"
+        )
+    elif not result.reward_valid:
+        status = "verifier_failed"
+    else:
+        status = "graded"
+    return Outcome(
+        status=status,
+        rewards=rewards,
+        reward_valid=result.reward_valid,
+        error_type=error,
+    )
+
+
+class HarborDriver:
+    """Create a distinct Harbor trial, logs and Docker project on every reset."""
+
+    def __init__(
+        self,
+        plan: Manifest,
+        spec: TrialSpec,
+        package: Path,
+        output: Path,
+        tasks_dir: Path | None = None,
+    ):
+        if spec not in plan.trials:
+            raise ValueError("trial is not in the manifest")
+        self.plan, self.spec = plan, spec
+        self.package = package.resolve()
+        self.output = output.resolve()
+        self.tasks_dir = tasks_dir
+        self.result: TrialResult | None = None
+        self.runtimes: list[Runtime] = []
+
+    def config(self) -> TrialConfig:
+        model = self.plan.model
+        name = f"gym-{uuid4().hex}"
+        return TrialConfig(
+            task=task_config(self.spec.task, self.tasks_dir),
+            trial_name=name,
+            trials_dir=self.output / name / "harbor",
+            agent=AgentConfig(
+                import_path="openclaw_gym.agent:PolicyAgent",
+                model_name=f"openai/{model.requested}",
+                max_timeout_sec=self.plan.limits.agent_sec,
+                override_setup_timeout_sec=self.plan.limits.setup_sec,
+                kwargs={
+                    "version": self.plan.openclaw.version,
+                    "reasoning_effort": model.thinking,
+                    "openclaw_config": {
+                        "models": {
+                            "providers": {
+                                "openai": {
+                                    "apiKey": "local-gym",
+                                    "baseUrl": "http://127.0.0.1/v1",
+                                }
+                            }
+                        }
+                    },
+                },
+            ),
+            environment=EnvironmentConfig(
+                import_path="openclaw_gym.runtime:ObservedDocker", delete=True
+            ),
+        )
+
+    async def __call__(self, decide: Decide) -> Outcome:
+        self.result = None
+        self.runtimes = []
+        config = self.config()
+        self.private = config.trials_dir.parent
+        await asyncio.to_thread(self.private.mkdir, mode=0o700, parents=True)
+        self.plan.check_runtime()
+        try:
+            await asyncio.to_thread(self.plan.openclaw.verify, self.package)
+            trial = await Trial.create(config)
+        except (KeyError, tarfile.TarError, ExceptionGroup) as exc:
+            return Outcome(status="setup_failed", error_type=type(exc).__name__)
+        if not isinstance(trial.agent, PolicyAgent):
+            raise TypeError("expected gym policy agent")
+        trial.agent.plan = self.plan
+        trial.agent.package = self.package
+        trial.agent.private = self.private
+        trial.agent.decide = decide
+
+        async def verify(event: TrialHookEvent) -> None:
+            if event.lock.task.digest != self.spec.task.digest:
+                raise ValueError("Harbor lock does not match the requested task")
+            await asyncio.to_thread(self.spec.task.verify, trial.task)
+
+        agent_error = False
+
+        async def before_verifier(event: TrialHookEvent) -> None:
+            nonlocal agent_error
+            agent_error = event.result.exception_info is not None
+
+        trial.add_hook(TrialEvent.ENVIRONMENT_START, verify)
+        trial.add_hook(TrialEvent.VERIFICATION_START, before_verifier)
+        token = runtimes.set(self.runtimes)
+        try:
+            await trial.run()
+        finally:
+            self.result = trial.result
+            runtimes.reset(token)
+            # Harbor shields environment.stop(). If cancellation arrived during
+            # shutdown, join the outstanding stop before a trainer can reset.
+            for record in self.runtimes:
+                await record.stopped.wait()
+        active = asyncio.current_task()
+        if active is not None and active.cancelling():
+            raise asyncio.CancelledError
+        return outcome(self.result, agent_error)

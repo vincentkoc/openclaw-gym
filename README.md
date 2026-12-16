@@ -57,3 +57,17 @@ python tests/native_smoke.py "$GYM_PREFIX/node_modules/openclaw"
 ```
 
 The smoke runs `openclaw agent --local` with a fresh home and state, a read-only workspace root and a scripted Responses policy on loopback. It checks the native read and write events and a different fruit count from the packaged example. OpenClaw exports its session into the private agent directory. The policy sees the whole request body, including any `additional_tools`. The trainer supplies actions, while OpenClaw owns tool execution. The script uses a synthetic input and does not grade a benchmark.
+
+## Run a Harbor trial
+
+Install Docker with Compose v2. The first run needs access to the task image and npm registry. Only run trusted tasks on a suitable isolated worker. Harbor owns the task, environments, artifact transfer, grader and teardown. Run the following check from the repository root with the verified tarball.
+
+```sh
+python tests/harbor_smoke.py openclaw-2026.11.5.tgz --controls
+```
+
+The controls run serially. The first policy writes the correct answer. The second writes the wrong answer to the same grader. The last stops at the first decision. The checks require real image IDs and removal of the trial containers. Omit `--controls` for just the positive run.
+
+For the Python API, pass `HarborDriver(plan, spec, package, output, tasks_dir=None)` from `openclaw_gym.harbor` to `Episode` with the same plan and trial spec. Use `pathlib.Path` for paths. On exit, `driver.result` holds the Harbor trial result when available. Each reset creates a unique private directory under `output` for Harbor logs and native events. `driver.runtimes` records the agent environment and any separate verifier with their declared resources, running main container image IDs and container cleanup results. Harbor Docker does not enforce the declared storage limit. Account for disk capacity on the worker.
+
+The adapter uses Node 24 or 26 from the image when available and Harbor's Node installation path otherwise. It stages the checked package and trainer replies outside the task workspace under the effective agent UID. The loopback endpoint only speaks Responses. Provider selection and credentials belong to the host policy. User-supplied tasks may have their own network or installation requirements.
