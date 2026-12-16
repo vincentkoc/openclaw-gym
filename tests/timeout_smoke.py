@@ -8,11 +8,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 
-from openclaw_gym.trace import Trace
+from openclaw_gym import Manifest, Trace
 
 
 def smoke(package: Path, root: Path, *, interrupt: bool):
-    data = json.loads(Path("examples/practice.json").read_text())
+    data = Manifest.practice().model_dump(mode="json")
     data["model"].update(provider="local", resolved=None)
     data["limits"]["agent_sec"] = 40
     data["trials"].append(dict(data["trials"][0], id="must-not-start"))

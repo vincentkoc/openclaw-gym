@@ -1,6 +1,5 @@
 import asyncio
 import json
-from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -12,7 +11,7 @@ from openclaw_gym.manifest import Manifest
 from openclaw_gym.timing import read_events
 from openclaw_gym.trace import Trace
 
-PLAN = Manifest.model_validate_json(Path("examples/practice.json").read_bytes())
+PLAN = Manifest.practice()
 REQUEST = {
     "model": PLAN.model.requested,
     "max_output_tokens": 1024,

@@ -10,7 +10,7 @@ import pytest
 
 import openclaw_gym as gym
 
-EXAMPLE = Path("examples/practice.json").absolute()
+from . import EXAMPLE
 
 
 def test_installed_practice_plan_roundtrips_without_overwrite(tmp_path, monkeypatch):

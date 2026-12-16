@@ -3,7 +3,6 @@
 import asyncio
 import json
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 import httpx
 import pytest
@@ -17,7 +16,7 @@ from openclaw_gym.manifest import Manifest
 from openclaw_gym.policy import as_stream
 from openclaw_gym.trace import Trace
 
-DATA = json.loads(Path("examples/practice.json").read_text())
+DATA = Manifest.practice().model_dump(mode="json")
 DATA["usd_per_million"] = {"input": 2, "cached_input": 1, "output": 4}
 DATA["model"].update(provider="trainer", resolved=None, service_tier="priority")
 PLAN = Manifest.model_validate_json(json.dumps(DATA))

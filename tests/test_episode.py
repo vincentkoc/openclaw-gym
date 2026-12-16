@@ -1,5 +1,4 @@
 import asyncio
-from pathlib import Path
 
 import pytest
 
@@ -7,7 +6,7 @@ from openclaw_gym.accounting import Usage, accounting
 from openclaw_gym.episode import Episode, Outcome
 from openclaw_gym.manifest import Manifest, Prices
 
-PLAN = Manifest.model_validate_json(Path("examples/practice.json").read_bytes())
+PLAN = Manifest.practice()
 REQUEST = {
     "model": PLAN.model.requested,
     "input": [

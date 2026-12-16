@@ -4,7 +4,6 @@ import asyncio
 import hashlib
 import os
 import stat
-from pathlib import Path
 
 import pytest
 from harbor.environments.docker.docker import DockerEnvironment
@@ -16,7 +15,7 @@ from openclaw_gym.harbor import HarborDriver
 from openclaw_gym.manifest import Manifest
 from openclaw_gym.runtime import observe
 
-PLAN = Manifest.model_validate_json(Path("examples/practice.json").read_bytes())
+PLAN = Manifest.practice()
 
 
 def mode(path):

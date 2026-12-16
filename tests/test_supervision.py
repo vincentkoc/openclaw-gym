@@ -2,7 +2,6 @@
 
 import asyncio
 import sys
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -19,7 +18,7 @@ from openclaw_gym.manifest import Manifest, Package
 from openclaw_gym.runtime import ObservedDocker, Runtime, observe
 from openclaw_gym.trace import Trace
 
-PLAN = Manifest.model_validate_json(Path("examples/practice.json").read_bytes())
+PLAN = Manifest.practice()
 CONTAINER = "1" * 64
 IMAGE = "sha256:" + "2" * 64
 

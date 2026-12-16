@@ -1,17 +1,16 @@
 import json
 import shutil
 import subprocess
-from pathlib import Path
 
 from harbor.publisher.packager import Packager
-from test_evaluation import evaluation
 
 from openclaw_gym.accounting import Turn
 from openclaw_gym.episode import Outcome
 from openclaw_gym.manifest import PRACTICE, Manifest
 from openclaw_gym.trace import Trace
 
-EXAMPLE = Path("examples/practice.json")
+from . import EXAMPLE
+from .evaluation.fixtures import evaluation
 
 
 def cli(*args):
@@ -48,7 +47,7 @@ def test_cli_setup_failure_keeps_trial_order_and_refuses_reuse(tmp_path):
 
 
 def test_cli_offline_replay_and_training_export_keep_data_private(tmp_path):
-    plan = Manifest.model_validate_json(EXAMPLE.read_bytes())
+    plan = Manifest.load(EXAMPLE)
     turn = Turn(
         request={
             "model": plan.model.requested,

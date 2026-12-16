@@ -1,7 +1,6 @@
 """Exercise Harbor 0.27's real installer commands with a recording environment."""
 
 import asyncio
-from pathlib import Path
 
 import pytest
 from harbor.environments.base import ExecResult
@@ -12,7 +11,7 @@ from openclaw_gym.agent import PolicyAgent
 from openclaw_gym.harbor import HarborDriver
 from openclaw_gym.manifest import Manifest
 
-PLAN = Manifest.model_validate_json(Path("examples/practice.json").read_bytes())
+PLAN = Manifest.practice()
 PIN = "24.22.3"
 
 

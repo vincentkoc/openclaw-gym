@@ -4,14 +4,13 @@ import json
 import shutil
 import subprocess
 import tarfile
-from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
 from openclaw_gym.manifest import PRACTICE, REFERENCE_EXPORTER, Manifest
 
-EXAMPLE = Path("examples/practice.json")
+from . import EXAMPLE
 
 
 def test_installed_cli_validates_packaged_task():
@@ -92,7 +91,7 @@ def test_checks_task_resources_and_verifier_bytes(tmp_path):
     ("package", "name", "build"),
     [
         (
-            Manifest.model_validate_json(EXAMPLE.read_bytes()).openclaw,
+            Manifest.load(EXAMPLE).openclaw,
             "openclaw",
             "build-info",
         ),

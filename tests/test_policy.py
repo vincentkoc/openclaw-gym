@@ -1,5 +1,4 @@
 import json
-from pathlib import Path
 
 import pytest
 
@@ -58,7 +57,7 @@ def test_wire_preserves_a_refusal_without_fabricating_text():
     "thinking", ["off", "minimal", "low", "medium", "high", "xhigh"]
 )
 def test_declared_effort_reaches_the_native_model_and_matches_the_request(thinking):
-    data = json.loads(Path("examples/practice.json").read_bytes())
+    data = Manifest.practice().model_dump(mode="json")
     data["model"]["thinking"] = thinking
     plan = Manifest.model_validate_json(json.dumps(data))
     job = launch(plan, "read the input", {})
