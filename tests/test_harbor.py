@@ -25,6 +25,7 @@ def test_harbor_resolves_the_installed_agent_and_retains_raw_grades(
     config = driver.config()
     trial = asyncio.run(Trial.create(config))
     try:
+        assert trial.environment_build_timeout_sec == 600
         assert trial.agent_timeout_sec == 120
         assert trial.agent_setup_timeout_sec == 600
         assert trial.verifier_timeout_sec == 30
