@@ -15,6 +15,7 @@ from pydantic import ValidationError
 from openclaw_gym.gateway import ResponsesPolicy
 from openclaw_gym.manifest import Manifest
 from openclaw_gym.runner import prepare_run, validate
+from openclaw_gym.space_assets.client import add_play_arguments, play
 from openclaw_gym.trace import Trace
 
 
@@ -72,7 +73,13 @@ def _dispatch(args: argparse.Namespace) -> int:
     if args.command == "hf":
         from openclaw_gym.hub import export_practice, export_space, load_practice
 
-        if args.action in ("dataset", "space"):
+        if args.action == "play":
+            try:
+                reward = play(args.port, space=args.space)
+            except RuntimeError as exc:
+                raise ValueError(f"OpenEnv practice failed: {exc}") from exc
+            print(json.dumps({"status": "graded", "reward": reward}))
+        elif args.action in ("dataset", "space"):
             export = export_space if args.action == "space" else export_practice
             task = export(args.output)
             print(json.dumps({"task_digest": task.digest}))
@@ -142,7 +149,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="openclaw-gym")
     commands = parser.add_subparsers(dest="command", required=True)
     hf = commands.add_parser(
-        "hf", help="stage or load a Hugging Face practice environment"
+        "hf", help="stage, load or play a Hugging Face practice environment"
     )
     actions = hf.add_subparsers(dest="action", required=True)
     dataset = actions.add_parser(
@@ -150,6 +157,9 @@ def main() -> None:
     )
     space = actions.add_parser(
         "space", help="stage a standalone OpenEnv Docker Space and client"
+    )
+    add_play_arguments(
+        actions.add_parser("play", help="play a running local or public practice Space")
     )
     load = actions.add_parser(
         "load", help="load an exact local or pinned Hub practice task"

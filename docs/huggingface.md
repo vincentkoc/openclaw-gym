@@ -22,12 +22,12 @@ docker run --rm --init --cpus 2 --memory 4g -p 127.0.0.1:8000:8000 openclaw-prac
 
 The build needs the Python and npm registries. It checks the OpenClaw package digest before installation. Use Docker for the native runtime. The image supplies Node, OpenClaw and the absolute task paths. It runs one non-root worker without access to the Docker socket.
 
-In another terminal, run `python runs/fruit-space/client.py`. The [client](../src/openclaw_gym/space_assets/client.py) reads the fruit list through OpenClaw, counts matching lines and sends an integer. OpenClaw writes the answer. The original grader decides the reward. Expect `reward 1.0`.
+In another terminal, run `openclaw-gym hf play`. For a different port, use `--port PORT`. The [client](../src/openclaw_gym/space_assets/client.py) reads the fruit list through OpenClaw, counts matching lines and sends an integer. OpenClaw writes the answer. The original grader decides the reward. Expect `{"status": "graded", "reward": 1.0}`. The generated `client.py` also works with just OpenEnv installed.
 
-To load a trusted Space after a separate Hub deployment, set `SPACE` to its `OWNER/NAME`. This command uses `GenericEnvClient.from_env` to pull and start its Docker image locally.
+To play a public Space after a separate Hub deployment, set `SPACE` to its `OWNER/NAME`. The client opens a secure WebSocket to the hosted Space. This path needs no local Docker daemon.
 
 ```sh
-python runs/fruit-space/client.py --space "$SPACE"
+openclaw-gym hf play --space "$SPACE"
 ```
 
 Each episode uses private temporary state. The Space accepts only `read`, `write` with a count, and `finish`. For full Responses actions and persistent private traces, use the [OpenEnv worker on Harbor](training.md#hugging-face-openenv). Keep all benchmark tasks and results out of both training paths.

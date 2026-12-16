@@ -9,6 +9,7 @@ dependencies = [
     "pydantic>=2.14,<3",
     "anyio>=4,<5",
     "openenv==1.0.0",
+    "huggingface-hub>=1.29,<3",
     "fastapi>=0.115,<1",
     "uvicorn>=0.24,<1",
 ]

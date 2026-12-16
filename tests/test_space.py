@@ -1,6 +1,7 @@
 """Exercise the Space protocol through OpenEnv, including zero and cancellation."""
 
 import json
+import sys
 
 import pytest
 from fastapi.testclient import TestClient
@@ -97,6 +98,43 @@ def test_space_isolates_resets_disconnects_and_a_zero_score(worker):
 def test_practice_client_computes_count_from_the_tool_result(worker, on_loopback):
     api, _ = worker
     assert on_loopback(api, client.play) == 1.0
+
+
+def test_hf_play_connects_to_the_hosted_space_without_running_docker(
+    worker, on_loopback, monkeypatch, capsys
+):
+    import openenv
+
+    from openclaw_gym.cli import main
+
+    api, _ = worker
+    real_client = openenv.GenericEnvClient
+    connections = []
+
+    def invoke(port):
+        def connect(**options):
+            connections.append(options)
+            return real_client(base_url=f"http://127.0.0.1:{port}")
+
+        monkeypatch.setattr(openenv, "GenericEnvClient", connect)
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            ["openclaw-gym", "hf", "play", "--space", "Example/fruit_count"],
+        )
+        main()
+
+    on_loopback(api, invoke)
+    assert connections == [
+        {"base_url": "https://example-fruit-count.hf.space", "message_timeout_s": 180}
+    ]
+    assert json.loads(capsys.readouterr().out) == {"status": "graded", "reward": 1}
+
+
+@pytest.mark.parametrize("space", ["name", "bad/repo/name", "https://example.org/s"])
+def test_hf_play_refuses_ambiguous_space_ids(space):
+    with pytest.raises(ValueError):
+        client.play(space=space)
 
 
 def test_episode_files_are_private_and_removed_on_interruption(tmp_path, monkeypatch):

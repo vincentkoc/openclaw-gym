@@ -25,7 +25,7 @@ docker build -t openclaw-practice .
 docker run --rm --init --cpus 2 --memory 4g -p 127.0.0.1:8000:8000 openclaw-practice
 ```
 
-From another terminal, run `python client.py`. Expect `reward 1.0`. To load a trusted image from the Hub, use `python client.py --space OWNER/SPACE`. That command starts a local Docker container from the Space registry.
+From another terminal, run `python client.py`. Expect `reward 1.0`. To play an existing public Space, use `python client.py --space OWNER/SPACE`. This connects to the hosted worker over a secure WebSocket.
 
 ## Write a policy
 
