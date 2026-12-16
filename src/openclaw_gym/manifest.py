@@ -88,7 +88,9 @@ class Evaluation(Record):
 
     mode: Literal["terminal-bench-2026-12-16"]
     exporter: Exporter = REFERENCE_EXPORTER
-    transport: Literal["buffered-responses-to-sse"] = "buffered-responses-to-sse"
+    transport: Literal["buffered-responses-to-sse", "incremental-sse"] = (
+        "buffered-responses-to-sse"
+    )
     baseline_comparable: Literal[False] = False
 
 
@@ -246,6 +248,13 @@ class Manifest(Record):
             ):
                 raise ValueError("practice tasks are training only")
         return self
+
+    @property
+    def incremental(self) -> bool:
+        return (
+            self.evaluation is not None
+            and self.evaluation.transport == "incremental-sse"
+        )
 
     def check_exporter(self, path: Path | None, *, required: bool) -> None:
         if self.evaluation is None:

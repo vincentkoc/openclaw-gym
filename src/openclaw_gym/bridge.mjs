@@ -3,8 +3,15 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { closeSync, openSync } from "node:fs";
-import { lstat, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { closeSync, openSync, unlinkSync } from "node:fs";
+import {
+  lstat,
+  mkdir,
+  open,
+  readFile,
+  rename,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -30,6 +37,7 @@ async function privateAccess(path) {
 const jobPath = join(root, "job.json");
 const jobAccess = await privateAccess(jobPath);
 const job = await json(jobPath);
+const incremental = job.evaluation?.transport === "incremental-sse";
 if (job.nodeVersion && job.nodeVersion !== process.versions.node) {
   throw new Error("OpenClaw Node runtime mismatch");
 }
@@ -58,11 +66,13 @@ const env = {
   OPENCLAW_STATE_DIR: join(root, "state"),
 };
 
+let child;
 async function run(name, args, program = cli, options = {}) {
+  if (failed) throw new Error("Evaluation bridge stopped");
   const out = openSync(join(root, name + ".txt"), "wx", 0o600);
   const err = openSync(join(root, name + ".stderr.txt"), "wx", 0o600);
   try {
-    const child = spawn(process.execPath, [program, ...args], {
+    child = spawn(process.execPath, [program, ...args], {
       env,
       ...options,
       stdio: ["ignore", out, err],
@@ -70,6 +80,7 @@ async function run(name, args, program = cli, options = {}) {
     const [code] = await once(child, "close");
     return code;
   } finally {
+    child = undefined;
     closeSync(out);
     closeSync(err);
   }
@@ -129,19 +140,102 @@ async function exportFamily({ program, version, commit }) {
 
 let active = false;
 let sequence = 0;
+let pending;
+let failed = false;
+
+function abortStream() {
+  if (failed) return;
+  failed = true;
+  process.exitCode = 1;
+  child?.kill();
+  process.stdin.destroy();
+  server.closeAllConnections();
+  if (pending?.path) unlinkSync(pending.path);
+  pending = undefined;
+}
+
+// One block at a time. Acknowledge only after the HTTP write callback, so
+// the host stops reading upstream while the loopback client is backpressured.
+function receive(chunk) {
+  const turn = pending;
+  if (!turn || turn.writing) return abortStream();
+  turn.buffer = Buffer.concat([turn.buffer, chunk]);
+  if (turn.buffer.length < 12) return;
+  const id = turn.buffer.readUInt32BE(0);
+  const part = turn.buffer.readUInt32BE(4);
+  const flags = turn.buffer.readUInt32BE(8);
+  const final = Boolean(flags & 0x80000000);
+  const size = flags & 0x7fffffff;
+  if (
+    id !== turn.id ||
+    part !== turn.part + 1 ||
+    !size ||
+    size > 65536 ||
+    turn.buffer.length > size + 12
+  )
+    return abortStream();
+  if (turn.buffer.length < size + 12) return;
+  if (turn.path) {
+    unlinkSync(turn.path);
+    turn.path = undefined;
+    turn.res.writeHead(200, { "Content-Type": "text/event-stream" });
+  }
+  turn.part = part;
+  turn.writing = true;
+  const data = turn.buffer.subarray(12);
+  turn.buffer = Buffer.alloc(0);
+  const ack = (error) => {
+    if (error || pending !== turn) return abortStream();
+    turn.writing = false;
+    if (final) {
+      pending = undefined;
+      active = false;
+    }
+    process.stdout.write("gym-ack " + id + " " + part + "\n");
+  };
+  if (final) turn.res.end(data, ack);
+  else turn.res.write(data, ack);
+}
+
 const server = createServer(async (req, res) => {
-  if (req.method !== "POST" || req.url !== "/v1/responses" || active) {
+  if (
+    req.method !== "POST" ||
+    req.url !== "/v1/responses" ||
+    active ||
+    failed
+  ) {
     res.writeHead(400).end();
     return;
   }
   active = true;
   try {
     const id = ++sequence;
-    await writeFile(join(root, `request-${id}.json`), req, {
-      mode: 0o600,
-      flag: "wx",
-    });
+    const path = join(root, `request-${id}.json`);
+    const file = await open(path, "wx", 0o600);
+    try {
+      await file.writeFile(req);
+    } catch (error) {
+      unlinkSync(path);
+      throw error;
+    } finally {
+      await file.close();
+    }
+    if (incremental) {
+      if (failed || res.destroyed) {
+        unlinkSync(path);
+        abortStream();
+        return;
+      }
+      pending = { id, res, path, part: 0, buffer: Buffer.alloc(0) };
+      res.once("close", () => {
+        if (pending?.id === id && !res.writableFinished) {
+          process.stdout.write("gym-cancel " + id + "\n");
+          abortStream();
+        }
+      });
+    }
     process.stdout.write(`gym-request ${id}\n`);
+    if (incremental) return;
     // The driver publishes by rename only after the full reply is available.
     while (!res.destroyed) {
       try {
@@ -156,14 +250,22 @@ const server = createServer(async (req, res) => {
       }
     }
   } catch {
-    res.writeHead(500).end();
+    if (incremental) abortStream();
+    else res.writeHead(500).end();
   } finally {
-    active = false;
+    if (!incremental) active = false;
   }
 });
 
 server.listen(0, "127.0.0.1");
 await once(server, "listening");
+if (incremental) {
+  process.stdin.on("data", receive);
+  process.stdin.on("end", abortStream);
+  process.stdin.on("error", abortStream);
+  process.stdout.on("error", abortStream);
+  process.on("SIGTERM", abortStream);
+}
 try {
   const config = job.config;
   config.models.providers.openai.baseUrl = `http://127.0.0.1:${server.address().port}/v1`;
@@ -202,6 +304,7 @@ try {
     "--message-file",
     join(root, "instruction.txt"),
   ]);
+  if (failed || pending) throw new Error("Incomplete evaluation stream");
   // Export into the agent's private area even when the task workspace is read-only.
   let telemetry;
   if (exporter) {
@@ -234,6 +337,10 @@ try {
   );
   if (code !== 0) process.exitCode = 1;
 } finally {
+  if (incremental) {
+    if (pending) abortStream();
+    process.stdin.destroy();
+  }
   server.close();
   server.closeAllConnections();
 }

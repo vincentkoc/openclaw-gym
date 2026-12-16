@@ -13,6 +13,8 @@ from openclaw_gym.manifest import Manifest, Record, TrialSpec
 
 Payload = dict[str, Any]
 Decide = Callable[[Payload], Awaitable[Payload]]
+Send = Callable[[bytes, bool], Awaitable[None]]
+Stream = Callable[[Payload, Send], Awaitable[tuple[Payload, bytes]]]
 Status = Literal[
     "graded",
     "setup_failed",
@@ -72,7 +74,8 @@ def prepare_request(
         effort = "off"
     output = request.get("max_output_tokens", limits.output_tokens_per_request)
     if (
-        request.get("model") != model.requested
+        (plan.incremental and request.get("stream") is not True)
+        or request.get("model") != model.requested
         or effort != model.thinking
         or type(output) is not int
         or output <= 0
@@ -110,6 +113,12 @@ class Episode:
         await self.close()
 
     async def reset(self) -> Frame:
+        if self.plan.incremental:
+            raise ValueError("incremental evaluation requires a gateway rollout")
+        await self._start_episode(None)
+        return await self._next()
+
+    async def _start_episode(self, stream: Stream | None) -> asyncio.Task[Frame]:
         if self._waiting:
             raise RuntimeError("another reset or step is in progress")
         await self.close()
@@ -124,8 +133,8 @@ class Episode:
         self._policy_error: str | None = None
         self._charged = 0
         self._start = monotonic_ns()
-        self._task = asyncio.create_task(self._run())
-        return await self._next()
+        self._task = asyncio.create_task(self._run(stream))
+        return self._task
 
     async def step(self, action: Payload) -> Frame:
         if self._waiting:
@@ -142,6 +151,14 @@ class Episode:
 
     async def rollout(self, policy: Decide) -> Frame:
         """Drive one episode, cancelling a pending sample when the agent stops."""
+        if self.plan.incremental:
+            from openclaw_gym.gateway import ResponsesPolicy
+
+            if not isinstance(policy, ResponsesPolicy):
+                raise ValueError("incremental evaluation requires a Responses gateway")
+            async with self:
+                task = await self._start_episode(policy.stream)
+                return await asyncio.shield(task)
         async with self:
             frame = await self.reset()
             while frame.observation is not None:
@@ -204,17 +221,20 @@ class Episode:
         self._halt = self._halt or status
         raise StopEpisode(self._halt)
 
-    async def _decide(self, request: Payload) -> Payload:
-        if self._halt or (self._answer is not None and not self._answer.done()):
+    def _reserve(self, request: Payload) -> Turn:
+        if self._halt or (self.turns and self.turns[-1].response is None):
             self._stop("invalid_request")
         ready = prepare_request(self.plan, request, len(self.turns), self._charged)
         if isinstance(ready, str):
             self._stop(ready)
-        request = ready
-        turn = Turn(request=deepcopy(request), requested_ms=self._ms())
+        turn = Turn(request=deepcopy(ready), requested_ms=self._ms())
         self.turns.append(turn)
+        return turn
+
+    async def _decide(self, request: Payload) -> Payload:
+        turn = self._reserve(request)
         self._answer = asyncio.get_running_loop().create_future()
-        self._ready.set_result(deepcopy(request))
+        self._ready.set_result(deepcopy(turn.request))
         response = await self._answer
         if not isinstance(response, dict):
             self._stop("invalid_response")
@@ -226,10 +246,11 @@ class Episode:
         self._charged += charge
         return deepcopy(response)
 
-    async def _run(self) -> Frame:
+    async def _run(self, stream: Stream | None) -> Frame:
+        decide = StreamingDecision(self, stream) if stream else self._decide
         try:
             async with asyncio.timeout(self.plan.limits.episode_sec):
-                result = await self.driver(self._decide)
+                result = await self.driver(decide)
         except asyncio.CancelledError:
             result = Outcome(status="cancelled")
         except TimeoutError:
@@ -239,6 +260,12 @@ class Episode:
                 status="agent_failed" if self.turns else "setup_failed",
                 error_type=type(exc).__name__,
             )
+        if (
+            self.plan.incremental
+            and result.status == "graded"
+            and (not self.turns or self.turns[-1].response is None)
+        ):
+            self._halt = self._halt or "policy_failed"
         if self._halt:
             result = result.model_copy(
                 update={
@@ -252,3 +279,36 @@ class Episode:
         self.elapsed_ms = self._ms()
         self.outcome = result
         return result.frame(key)
+
+
+class StreamingDecision:
+    """Evaluation-only callback. Never release a reservation on a partial write."""
+
+    def __init__(self, episode: Episode, stream: Stream):
+        self.episode = episode
+        self.stream = stream
+        self.ids: set[str] = set()
+
+    async def __call__(self, request: Payload, *, send: Send | None = None) -> Payload:
+        env = self.episode
+        if send is None:
+            env._stop("invalid_request")
+        turn = env._reserve(request)
+        try:
+            response, terminal = await self.stream(turn.request, send)
+            if response["id"] in self.ids:
+                env._stop("invalid_response")
+            answered = turn.model_copy(update={"response": response})
+            charge = response_charge(env.plan, answered)
+            if isinstance(charge, str):
+                env._stop(charge)
+            await send(terminal, True)
+        except StopEpisode:
+            raise
+        except (ValueError, RuntimeError, OSError) as exc:
+            env._policy_error = type(exc).__name__
+            env._stop("timeout" if isinstance(exc, TimeoutError) else "policy_failed")
+        self.ids.add(response["id"])
+        env.turns[-1] = answered.model_copy(update={"answered_ms": env._ms()})
+        env._charged += charge
+        return response

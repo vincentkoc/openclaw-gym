@@ -18,6 +18,7 @@ from openclaw_gym.episode import (
     Outcome,
     prepare_request,
 )
+from openclaw_gym.gateway import stream_receipt
 from openclaw_gym.manifest import Digest, Manifest, Name, Record, Resources, TrialSpec
 from openclaw_gym.timing import Evidence, ExportStatus, family_events, read_events
 
@@ -87,6 +88,7 @@ class Trace(Record):
         ):
             raise ValueError("graded episode missing decisions or selected reward")
         previous = charged = 0
+        response_ids = set()
         for i, turn in enumerate(self.turns):
             if prepare_request(self.manifest, turn.request, i, charged) != turn.request:
                 raise ValueError("request disagrees with manifest or budget")
@@ -102,9 +104,18 @@ class Trace(Record):
                 ):
                     raise ValueError("invalid response timing")
                 previous = turn.answered_ms
+                if self.manifest.incremental:
+                    key = stream_receipt(turn.response)["id"]
+                    if key in response_ids:
+                        raise ValueError("duplicate streamed response ID")
+                    response_ids.add(key)
                 charge = response_charge(self.manifest, turn)
                 if isinstance(charge, str):
-                    if i + 1 != len(self.turns) or self.outcome.status != charge:
+                    if (
+                        self.manifest.incremental
+                        or i + 1 != len(self.turns)
+                        or self.outcome.status != charge
+                    ):
                         raise ValueError("response disagrees with episode outcome")
                 else:
                     charged += charge

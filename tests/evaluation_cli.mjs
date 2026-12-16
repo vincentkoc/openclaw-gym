@@ -1,7 +1,12 @@
 // Synthetic executables for the real Node bridge. No SDK, model or task code.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 const [command, ...args] = process.argv.slice(2);
@@ -23,12 +28,37 @@ if (command === "setup") {
   assert.equal(option("--agent"), "main");
   assert.match(session, /^agent:main:terminal-bench-[0-9a-f-]+$/);
   assert.equal(option("--thinking"), "medium");
-  const response = await fetch(provider.baseUrl + "/responses", {
-    method: "POST",
-    body: JSON.stringify({ model: "test-model" }),
-  });
-  assert.match(await response.text(), /response.completed/);
-  console.log(session);
+  const turns = Number(process.env.TEST_STREAM_TURNS || 0);
+  for (let id = 1; id <= (turns || 1); id++) {
+    const response = await fetch(provider.baseUrl + "/responses", {
+      method: "POST",
+      body: JSON.stringify({
+        model: "test-model",
+        stream: true,
+        reasoning: { effort: "medium" },
+        input: String(id),
+      }),
+    });
+    if (!turns) {
+      assert.match(await response.text(), /response.completed/);
+      console.log(session);
+    } else {
+      assert.equal(response.status, 200);
+      let bytes = 0;
+      const notifyAt = Number(process.env.TEST_NOTIFY_AT);
+      for await (const chunk of response.body) {
+        appendFileSync(`received-${id}`, chunk);
+        bytes += chunk.length;
+        if (bytes === notifyAt)
+          await fetch(process.env.TEST_OBSERVER + "/" + id);
+        if (process.env.TEST_DISCONNECT) break;
+      }
+    }
+  }
+  if (turns)
+    console.log(
+      JSON.stringify({ meta: { agentMeta: { agentHarnessId: "openclaw" } } }),
+    );
 } else {
   assert.equal(command, "export");
   assert.ok(process.argv[1].endsWith("dist/cli-main.js"));
