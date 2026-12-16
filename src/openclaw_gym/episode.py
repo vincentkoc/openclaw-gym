@@ -113,14 +113,18 @@ class Episode:
         await self.close()
 
     async def reset(self) -> Frame:
-        if self.plan.incremental:
-            raise ValueError("incremental evaluation requires a gateway rollout")
         await self._start_episode(None)
         return await self._next()
 
-    async def _start_episode(self, stream: Stream | None) -> asyncio.Task[Frame]:
+    async def _start_episode(self, policy: Decide | None) -> asyncio.Task[Frame]:
+        from openclaw_gym.gateway import ResponsesPolicy
         from openclaw_gym.harbor import HarborDriver
 
+        gateway = policy if isinstance(policy, ResponsesPolicy) else None
+        if self.plan.incremental and gateway is None:
+            raise ValueError(
+                "incremental evaluation requires a Responses gateway rollout"
+            )
         if self._waiting:
             raise RuntimeError("another reset or step is in progress")
         await self.close()
@@ -137,6 +141,10 @@ class Episode:
         self._halt: Status | None = None
         self._policy_error: str | None = None
         self._charged = 0
+        self._receipt_ids: set[str] | None = set() if gateway is not None else None
+        stream = (
+            gateway.stream if gateway is not None and self.plan.incremental else None
+        )
         self._start = monotonic_ns()
         self._task = asyncio.create_task(self._run(stream))
         return self._task
@@ -156,16 +164,11 @@ class Episode:
 
     async def rollout(self, policy: Decide) -> Frame:
         """Drive one episode, cancelling a pending sample when the agent stops."""
-        if self.plan.incremental:
-            from openclaw_gym.gateway import ResponsesPolicy
-
-            if not isinstance(policy, ResponsesPolicy):
-                raise ValueError("incremental evaluation requires a Responses gateway")
-            async with self:
-                task = await self._start_episode(policy.stream)
-                return await asyncio.shield(task)
         async with self:
-            frame = await self.reset()
+            task = await self._start_episode(policy)
+            if self.plan.incremental:
+                return await asyncio.shield(task)
+            frame = await self._next()
             while frame.observation is not None:
                 assert self._answer is not None and self._task is not None
                 sample = asyncio.ensure_future(policy(frame.observation))
@@ -236,6 +239,13 @@ class Episode:
         self.turns.append(turn)
         return turn
 
+    def _claim_receipt(self, response: Payload) -> None:
+        # A gateway ID can answer only one turn. Local trainers need no receipt.
+        if self._receipt_ids is not None:
+            if response["id"] in self._receipt_ids:
+                self._stop("invalid_response")
+            self._receipt_ids.add(response["id"])
+
     async def _decide(self, request: Payload) -> Payload:
         turn = self._reserve(request)
         self._answer = asyncio.get_running_loop().create_future()
@@ -243,6 +253,7 @@ class Episode:
         response = await self._answer
         if not isinstance(response, dict):
             self._stop("invalid_response")
+        self._claim_receipt(response)
         turn = turn.model_copy(update={"response": response, "answered_ms": self._ms()})
         self.turns[-1] = turn
         charge = response_charge(self.plan, turn)
@@ -290,7 +301,6 @@ class StreamingDecision:
     def __init__(self, episode: Episode, stream: Stream):
         self.episode = episode
         self.stream = stream
-        self.ids: set[str] = set()
 
     async def __call__(self, request: Payload, *, send: Send | None = None) -> Payload:
         env = self.episode
@@ -299,8 +309,7 @@ class StreamingDecision:
         turn = env._reserve(request)
         try:
             response, terminal = await self.stream(turn.request, send)
-            if response["id"] in self.ids:
-                env._stop("invalid_response")
+            env._claim_receipt(response)
             answered = turn.model_copy(update={"response": response})
             charge = response_charge(env.plan, answered)
             if isinstance(charge, str):
@@ -311,7 +320,6 @@ class StreamingDecision:
         except (ValueError, RuntimeError, OSError) as exc:
             env._policy_error = type(exc).__name__
             env._stop("timeout" if isinstance(exc, TimeoutError) else "policy_failed")
-        self.ids.add(response["id"])
         env.turns[-1] = answered.model_copy(update={"answered_ms": env._ms()})
         env._charged += charge
         return response

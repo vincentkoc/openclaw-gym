@@ -180,12 +180,14 @@ def test_partial_usage_does_not_turn_into_a_zero_or_an_invoice():
             await env.reset()
             await env.step(RESPONSE)
             report = accounting(plan, env.turns[:1])
+            assert report["charged_tokens"] == 35
             assert report["observed_estimate_usd"] == pytest.approx(60 / 1_000_000)
             assert report["reservation_usd"] == pytest.approx(
                 (65536 * 2 + 4096 * 4) / 1_000_000
             )
             await env.step(dict(RESPONSE, usage={"output_tokens": 3}))
             report = accounting(plan, env.turns)
+            assert report["charged_tokens"] == 35 + 65536 + 4096
             assert report["tokens"] == {"input": None, "cached": None, "output": 8}
             assert report["coverage"]["input"] == 1
             assert report["invoice_usd"] is report["observed_estimate_usd"] is None

@@ -4,8 +4,10 @@ import argparse
 import asyncio
 import io
 import json
+from contextlib import asynccontextmanager
 from pathlib import Path
 
+import httpx
 import pytest
 
 from openclaw_gym.accounting import accounting
@@ -15,6 +17,7 @@ from openclaw_gym.gateway import ResponsesPolicy
 from openclaw_gym.harbor import HarborDriver
 from openclaw_gym.manifest import Manifest
 from openclaw_gym.policy import as_stream
+from openclaw_gym.trace import Trace
 
 DATA = json.loads(Path("examples/practice.json").read_text())
 DATA["usd_per_million"] = {"input": 2, "cached_input": 1, "output": 4}
@@ -38,6 +41,7 @@ RESPONSE: Payload = {
         "input_tokens": 9,
         "output_tokens": 2,
         "input_tokens_details": {"cached_tokens": 4},
+        "output_tokens_details": {"reasoning_tokens": 2},
     },
 }
 GRADE = Outcome(status="graded", rewards={"reward": 1.0}, reward_valid=True)
@@ -56,6 +60,10 @@ GRADE = Outcome(status="graded", rewards={"reward": 1.0}, reward_valid=True)
         "no_tier",
         "no_model",
         "bad_total",
+        "bad_cache_json",
+        "bad_reasoning",
+        "conflicting_id",
+        "late_error",
         "incomplete",
     ],
 )
@@ -77,17 +85,29 @@ def test_host_policy_preserves_native_tools_and_closes_uncertain_requests(mode):
             reply.pop("service_tier" if mode == "no_tier" else mode[3:])
         elif mode == "bad_total":
             reply.update(usage=dict(RESPONSE["usage"], total_tokens=700))
+        elif mode == "bad_cache_json":
+            reply["usage"] = dict(
+                RESPONSE["usage"], input_tokens_details={"cached_tokens": 10}
+            )
+        elif mode == "bad_reasoning":
+            reply["usage"] = dict(
+                RESPONSE["usage"], output_tokens_details={"reasoning_tokens": 3}
+            )
         elif mode == "incomplete":
             reply.update(status="incomplete")
         body = as_stream(reply)
         content_type = "text/event-stream"
-        if mode in ("json", "incomplete"):
+        if mode in ("json", "incomplete", "bad_cache_json"):
             body = json.dumps(reply).encode()
             content_type = "application/json"
         elif mode == "duplicate":
             body += body
         elif mode == "truncated":
             body = body[: body.index(b"event: response.completed")]
+        elif mode == "conflicting_id":
+            body = body.replace(b"resp_local", b"resp_other", 1)
+        elif mode == "late_error":
+            body += b'data: {"type":"response.error"}\n\n'
         writer.write(
             f"HTTP/1.1 {code}\r\nContent-Type: {content_type}; charset=utf-8\r\nContent-Length: {len(body)}\r\n\r\n".encode()
             + body
@@ -128,6 +148,11 @@ def test_host_policy_preserves_native_tools_and_closes_uncertain_requests(mode):
         if mode in ("stream", "json"):
             assert report["held_tokens"] == report["held_requests"] == 0
             assert end.terminated and end.reward == 1 and env.turns[0].usage.total == 11
+            assert report["charged_tokens"] == 11
+            assert report["observed_estimate_usd"] == pytest.approx(
+                (5 * 2 + 4 * 1 + 2 * 4) / 1e6
+            )
+            assert report["invoice_usd"] is None
         else:
             assert end.info and end.info.status == "policy_failed"
             assert end.truncated and end.reward is None
@@ -138,6 +163,86 @@ def test_host_policy_preserves_native_tools_and_closes_uncertain_requests(mode):
             assert report["invoice_usd"] is report["observed_estimate_usd"] is None
 
     asyncio.run(exercise())
+
+
+def test_receipt_identity_is_local_to_a_rollout_and_missing_cache_is_unknown(
+    monkeypatch,
+):
+    @asynccontextmanager
+    async def gateway(self, request):
+        yield httpx.Response(
+            200,
+            headers={"Content-Type": "application/json"},
+            json=dict(RESPONSE, usage={"input_tokens": 3, "output_tokens": 0}),
+        )
+
+    async def driver(decide):
+        await decide(REQUEST)
+        return GRADE
+
+    async def exercise():
+        env = Episode(PLAN, PLAN.trials[0], driver)
+        policy = ResponsesPolicy("http://127.0.0.1/responses")
+        for _ in range(2):
+            assert (await env.rollout(policy)).terminated
+            report = accounting(PLAN, env.turns)
+            assert report["charged_tokens"] == 3 and report["held_tokens"] == 0
+            assert report["tokens"] == {"input": 3, "output": 0, "cached": None}
+            assert report["observed_estimate_usd"] is None
+
+    monkeypatch.setattr(ResponsesPolicy, "_request", gateway)
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("mime", ["application/json", "text/event-stream"])
+def test_buffered_reused_receipt_holds_only_second_turn_and_stops_plan(
+    tmp_path, monkeypatch, mime
+):
+    first = DATA["trials"][0]
+    plan = Manifest.model_validate_json(
+        json.dumps(dict(DATA, trials=[first, dict(first, id="second")]))
+    )
+    delivered = []
+    calls = []
+
+    @asynccontextmanager
+    async def gateway(self, request):
+        calls.append(request)
+        body = (
+            json.dumps(RESPONSE).encode()
+            if mime == "application/json"
+            else as_stream(RESPONSE)
+        )
+        yield httpx.Response(200, headers={"Content-Type": mime}, content=body)
+
+    async def trial(self, decide):
+        self.private = tmp_path / self.spec.id
+        for cap in (32, 64):
+            delivered.append(await decide(dict(REQUEST, max_output_tokens=cap)))
+        return GRADE
+
+    monkeypatch.setattr(ResponsesPolicy, "_request", gateway)
+    monkeypatch.setattr(HarborDriver, "__call__", trial)
+    args = argparse.Namespace(
+        package=tmp_path, output=tmp_path, tasks_dir=None, gateway="local"
+    )
+    policy = ResponsesPolicy("http://127.0.0.1/responses")
+    report = io.StringIO()
+    assert asyncio.run(_run(plan, args, report, [policy, policy])) == 1
+    assert len(calls) == 2 and delivered == [RESPONSE]
+    assert not (tmp_path / "0002.json").exists()
+    trace = Trace.load(tmp_path / "0001.json")
+    assert trace.outcome.status == "invalid_response"
+    assert trace.turns[-1].response is None
+    assert list(trace.replay())[-1].reward is None
+    totals = json.loads(report.getvalue())["accounting"]
+    assert totals == trace.summary()["accounting"]
+    assert totals["held_requests"] == 1 and totals["held_tokens"] == 65536 + 64
+    assert totals["reserved_tokens"] == 2 * 65536 + 32 + 64
+    assert totals["charged_tokens"] == 11 + 65536 + 64
+    assert totals["coverage"] == {"input": 1, "cached": 1, "output": 1}
+    assert totals["held_reservation_usd"] == pytest.approx((65536 * 2 + 64 * 4) / 1e6)
+    assert totals["observed_estimate_usd"] is totals["invoice_usd"] is None
 
 
 def test_agent_deadline_cancels_an_in_flight_policy():

@@ -53,7 +53,9 @@ A valid grade after a completed decision terminates the episode, even when the s
 
 Reset and context exit wait for Harbor shutdown. If any project has unconfirmed cleanup, reset raises before replacing the previous attempt. Capture its trace and reconcile the exact projects on the worker before starting a fresh run. Keep `env.turns` private. These snapshots include the full model inputs and outputs.
 
-The loop reserves the declared input allowance and capped output before yielding each request. Complete usage releases unused tokens. Unknown usage consumes the full reservation. Input is checked against reported usage after a response. Set the input allowance to the maximum the model can accept and enforce provider quotas at the endpoint. `accounting(plan, env.turns)` in `openclaw_gym.accounting` reports coverage and separates observed price estimates from cumulative reservation ceilings. It has no invoice source.
+The loop reserves the declared input allowance and capped output before yielding each request. Complete usage releases unused tokens. Unknown usage consumes the full reservation. Input is checked against reported usage after a response. Set the input allowance to the maximum the model can accept and enforce provider quotas at the endpoint.
+
+`accounting(plan, env.turns)` in `openclaw_gym.accounting` reports `charged_tokens` against the local token budget. It adds valid input and output counts to the full reservations still held. `reserved_tokens` sums all original reservations, including released amounts. Cached input and reasoning output already count toward their respective totals. Missing cache counts leave the price estimate unknown. The gym has no invoice source.
 
 ## Connect a host policy
 
@@ -70,7 +72,9 @@ Use HTTPS or numeric loopback HTTP with `/responses` or `/v1/responses`. For aut
 
 Set `model.thinking` to the supported effort for the selected model. By default, the adapter declares a reasoning-capable model for levels other than `off`. The frozen evaluation profile leaves model capabilities to OpenClaw. A different effort on the native request stops the episode before the policy sees it. An omitted effort or `none` means `off`.
 
-The policy forwards the complete native body, including inline tool definitions, with `store: false` and the plan's output cap and service tier. By default it accepts JSON or an event stream with one terminal response. Incremental evaluation requires SSE. The response must be completed and identify the response, model, actual tier, input tokens and output tokens. Partial or inconsistent receipts stop the plan. The gateway owns upstream billing and must withhold completion until it settles the request.
+The policy forwards the complete native body, including inline tool definitions, with `store: false` and the plan's output cap and service tier. By default it accepts JSON or an event stream with one terminal response. Incremental evaluation requires SSE. Both modes check SSE identity, completion and trailer through EOF. The host limits each event to 8 MiB and applies the same limit to the combined completion and trailer.
+
+Each completed gateway response must identify the model, actual tier, input and output counts and a unique response ID within the episode. If supplied, cached input and reasoning output cannot exceed their respective totals. A conflicting or reused receipt leaves the affected turn unanswered and stops the plan. The gateway owns upstream billing and must withhold completion until it settles the request.
 
 A gateway plan stops at the first truncation, including transport errors and timeouts. Reconcile the gateway ledger before starting a new plan. The summary reports unresolved reservations in `held_requests`, `held_tokens` and `held_reservation_usd`. They are included in the cumulative reservation figures. Missing usage also holds the full allowance for offline policies, even when no provider was involved.
 

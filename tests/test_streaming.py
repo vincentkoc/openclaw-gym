@@ -414,6 +414,14 @@ def test_pipe_requires_one_matching_ack_per_bounded_block(fault):
         terminal(
             1,
             usage={
+                "input_tokens": 2,
+                "output_tokens": 1,
+                "output_tokens_details": {"reasoning_tokens": 2},
+            },
+        ),
+        terminal(
+            1,
+            usage={
                 "input_tokens": 1,
                 "output_tokens": 0,
                 "input_tokens_details": {"cached_tokens": 9},

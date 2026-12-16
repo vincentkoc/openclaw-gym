@@ -99,11 +99,13 @@ def accounting(plan: Manifest, turns: Sequence[Turn]) -> dict[str, Any]:
     coverage, totals = observed_totals(observations)
 
     # An unanswered or invalid decision never releases its reservation.
-    held = [
-        turn
-        for turn, usage in zip(turns, observations, strict=True)
-        if usage.total is None or isinstance(response_charge(plan, turn), str)
-    ]
+    held = []
+    accepted_tokens = 0
+    for turn, usage in zip(turns, observations, strict=True):
+        if usage.total is None or isinstance(response_charge(plan, turn), str):
+            held.append(turn)
+        else:
+            accepted_tokens += usage.total
 
     def reservation(requests: Sequence[Turn]) -> tuple[int, float | None]:
         inputs = len(requests) * plan.limits.input_tokens_per_request
@@ -134,6 +136,7 @@ def accounting(plan: Manifest, turns: Sequence[Turn]) -> dict[str, Any]:
         "coverage": coverage,
         "tokens": totals,
         "reserved_tokens": reserved_tokens,
+        "charged_tokens": accepted_tokens + held_tokens,
         "held_requests": len(held),
         "held_tokens": held_tokens,
         "held_reservation_usd": held_usd,

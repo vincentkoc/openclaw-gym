@@ -11,37 +11,6 @@ from openclaw_gym.accounting import Usage
 from openclaw_gym.episode import Payload, Send
 
 
-async def _completed(lines: AsyncIterator[str]) -> Payload:
-    data = []
-    response = None
-    async for line in lines:
-        if line.startswith("data:"):
-            data.append(line[5:].removeprefix(" "))
-        elif not line and data:
-            raw = "\n".join(data)
-            data.clear()
-            if raw == "[DONE]":
-                continue
-            event = json.loads(raw)
-            if not isinstance(event, dict):
-                raise ValueError("expected a Responses event")
-            if event.get("type") in {
-                "response.completed",
-                "response.incomplete",
-                "response.failed",
-            }:
-                if response is not None or not isinstance(event.get("response"), dict):
-                    raise ValueError("invalid terminal event")
-                response = event["response"]
-                if event["type"] != "response." + str(response.get("status")):
-                    raise ValueError("inconsistent terminal event")
-            elif event.get("type") == "error":
-                raise ValueError("gateway stream failed")
-    if data or response is None:
-        raise ValueError("missing or truncated terminal event")
-    return response
-
-
 class UncertainResponse(ValueError):
     """The gateway did not deliver a complete, attributable usage receipt."""
 
@@ -111,7 +80,10 @@ def _event(record: bytes) -> Payload | None:
     return event
 
 
-async def _relay(records: AsyncIterator[bytes], send: Send) -> tuple[Payload, bytes]:
+async def _relay(
+    records: AsyncIterator[bytes], send: Send | None
+) -> tuple[Payload, bytes]:
+    """Both modes validate the same stream. Only incremental mode emits deltas."""
     response = None
     tail = bytearray()
     done = False
@@ -151,7 +123,8 @@ async def _relay(records: AsyncIterator[bytes], send: Send) -> tuple[Payload, by
             elif kind == "response.completed":
                 response = stream_receipt(parent)
         if response is None:
-            await send(record, False)
+            if send is not None:
+                await send(record, False)
         else:
             if len(tail) + len(record) > MAX_EVENT_BYTES:
                 raise UncertainResponse("SSE trailer too large")
@@ -161,7 +134,8 @@ async def _relay(records: AsyncIterator[bytes], send: Send) -> tuple[Payload, by
     return response, bytes(tail)
 
 
-def _receipt(response: object) -> Payload:
+def stream_receipt(response: object) -> Payload:
+    """Validate the completion before relaying or reconstructing a stream."""
     if (
         not isinstance(response, dict)
         or response.get("status") != "completed"
@@ -173,18 +147,21 @@ def _receipt(response: object) -> Payload:
         or Usage.observed(response).total is None
     ):
         raise UncertainResponse("missing or inconsistent gateway receipt")
-    return response
-
-
-def stream_receipt(response: object) -> Payload:
-    reply = _receipt(response)
-    details = reply["usage"].get("input_tokens_details")
-    if details is not None and (
-        not isinstance(details, dict)
-        or ("cached_tokens" in details and Usage.observed(reply).cached is None)
+    usage = response["usage"]
+    for total, subset in (
+        ("input_tokens", "cached_tokens"),
+        ("output_tokens", "reasoning_tokens"),
     ):
-        raise UncertainResponse("inconsistent cached usage")
-    return reply
+        details = usage.get(f"{total}_details")
+        if details is None:
+            continue
+        if not isinstance(details, dict):
+            raise UncertainResponse("invalid gateway usage details")
+        if subset in details:
+            value = details[subset]
+            if type(value) is not int or not 0 <= value <= usage[total]:
+                raise UncertainResponse("inconsistent gateway usage details")
+    return response
 
 
 class ResponsesPolicy:
@@ -250,9 +227,11 @@ class ResponsesPolicy:
         async with self._request(observation) as result:
             content_type = _content_type(result)
             if content_type == "text/event-stream":
-                return _receipt(await _completed(result.aiter_lines()))
+                async with aclosing(_records(result.aiter_bytes())) as records:
+                    response, _ = await _relay(records, None)
+                    return response
             if content_type == "application/json":
-                return _receipt(json.loads(await result.aread()))
+                return stream_receipt(json.loads(await result.aread()))
             raise ValueError("unexpected gateway response format")
 
 
