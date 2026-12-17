@@ -1,79 +1,255 @@
-# Train on OpenClaw decisions
+# Train with OpenClaw
 
-Start with the [in-memory loop](../examples/offline.py) or the [graded practice run](../README.md#run-the-secretless-example). Run the commands below from the repository root. Use trusted tasks on an isolated worker. Keep prompts, actions, session files and exports private. Registry tasks and held-out benchmarks belong in [evaluation plans](evaluation.md).
+Your policy chooses what the agent does next. Gym records each choice and the final score. Your trainer decides how to update the model.
 
-## Collect two practice episodes
+Start with the [practice run](../README.md#run-it-with-openclaw) for the Python examples. Keep the OpenClaw tarball and use a fresh output directory each time.
 
-[collect.py](../examples/collect.py) builds an ordered plan, runs two Harbor trials and exports their transitions only after both finish. Supply the practice tarball and a new output path.
+Using Hugging Face? [Package the task](#share-a-harbor-task), [build a playable Space](#build-an-openenv-space) or [save decisions locally](#hugging-face-datasets).
 
-```sh
-python examples/collect.py --package openclaw-2026.11.5.tgz --output runs/pair
+## Supply a policy
+
+What happens if the agent reads the right file but writes the wrong answer? This policy changes just the write. Run it from the repository root.
+
+```python
+import asyncio
+import json
+
+import openclaw_gym as gym
+
+
+def write_zero(request):
+    reply = gym.practice(request)
+    call = reply["output"][0]
+    if call.get("name") == "write":
+        args = json.loads(call["arguments"])
+        args["content"] = "0\n"
+        call["arguments"] = json.dumps(args)
+    return reply
+
+
+result = asyncio.run(
+    gym.run(
+        gym.Manifest.practice(),
+        policy=write_zero,
+        package="openclaw-2026.11.5.tgz",
+        output="runs/zero",
+    )
+)
+for trace in result.traces():
+    print(trace.final.reward, trace.outcome.status)
 ```
 
-Expect `0001.json` and `0002.json` in `runs/pair`, plus `practice-1.jsonl` and `practice-2.jsonl`. Each trace has three decisions. The CLI can also [export a single trace](../README.md#replay-and-export).
+Expect `0.0 graded`. The run succeeded and the answer was wrong. Change `policy` to `gym.practice` and `output` to `"runs/correct"`. Now expect `1.0 graded`.
 
-### Read a transition
+A policy takes one request in the OpenAI Responses format and returns a completed response as a Python dictionary. Use an async function for model calls so Gym can cancel them at the deadline. The built-in `gym.practice` only handles fruit counting.
 
-Each `openclaw-gym/transition-v1` row represents one submitted response. It includes the observation, action, next observation, reward, end flags, timing, usage and attempt identity. The last row also carries episode provenance, tool clocks and outcome. Replay frames and rows are independent snapshots. Editing a nested tool argument leaves the trace and other rows unchanged.
+For a [gateway](evaluation.md#connect-a-gateway), pass `gym.ResponsesPolicy(endpoint, token)` directly. Wrapping it in a function disables receipt checks. Give each trial its own gateway policy in a dictionary keyed by trial ID. Only the CLI reads numbered tokens from the environment.
 
-- A grade of zero is valid. A truncation has an unknown reward. Check the final outcome and action validity before using a row.
-- An interrupted final action can have both a next observation and a truncation. An unanswered observation creates no row. A trace with no submitted actions contributes no rows.
-- JSONL and Datasets contain decision-level data. For sampled token IDs, masks and log probabilities, keep the [original Prime renderer trace](../integrations/prime/README.md#train-with-the-prime-renderer).
+## Step through an episode
 
-## Pin local training tasks
+Use `gym.make` when your trainer needs to inspect each request before choosing an action. The first `reset` starts Harbor.
 
-Start with the [Python training builder](api.md#choose-a-training-model) or `openclaw-gym init --output training.json`. Set the package, provider, requested model, resolved snapshot, effort and limits for your trainer. Use `null` for an unknown snapshot. Keep credentials out of the file.
+```python
+import asyncio
+import openclaw_gym as gym
 
-Put each trusted single-instruction CPU task at `TASKS_DIR/ORG/NAME`. Match that name in `task.toml`. [local_plan.py](../examples/local_plan.py) replaces the template trials in argument order. It pins each task's Harbor digest and resources, checks the plan and writes a new file.
+
+async def play():
+    env = gym.make(
+        gym.Manifest.practice(),
+        package="openclaw-2026.11.5.tgz",
+        output="runs/steps",
+    )
+    async with env:
+        frame = await env.reset()
+        while frame.observation is not None:
+            frame = await env.step(gym.practice(frame.observation))
+    gym.Trace.capture(env).save("runs/steps/trace.json")
+    assert frame.info is not None
+    print(frame.reward, frame.info.status)
+
+
+asyncio.run(play())
+```
+
+While the agent works, `frame.observation` holds the next request. At the end it becomes `None`. Check the flags before using a reward.
+
+| State | Reward | Flag |
+| --- | --- | --- |
+| Waiting for an action | `0.0` | Neither |
+| Graded | The selected score, including zero | `terminated` |
+| Interrupted or failed | `None` | `truncated` |
+
+`frame.done` means either flag is true. The final `frame.info` holds the outcome and raw rewards. The context manager waits for shutdown. Save the trace before the next reset. If cleanup is uncertain, [check the worker](evaluation.md#check-shutdown) before continuing.
+
+Use one consumer per episode. For multiple trials, pass `trial_id=` to `gym.make`. To cancel a policy during sampling, use `await env.rollout(policy)`. In a notebook, replace `asyncio.run(play())` with `await play()`.
+
+## Bring your own task and model
+
+A plan records the tasks, model, OpenClaw package and limits for a run. Build one in Python or use `openclaw-gym init --output training.json` to edit a copy of the practice plan.
+
+```python
+import openclaw_gym as gym
+
+sample = gym.Manifest.practice()
+plan = gym.Manifest.training(
+    trials=sample.trials,
+    openclaw=sample.openclaw,
+    limits=sample.limits,
+    model=gym.Model(
+        provider="local",
+        requested="my-model",
+        resolved=None,
+        thinking="off",
+        service_tier=None,
+    ),
+)
+plan.save("training.json", indent=2)
+```
+
+Replace the example model and limits before you connect a provider. Use `resolved=None` for an unknown snapshot. Use `gym.Package` for a different build, `gym.Limits` for budgets and `gym.Prices` for `usd_per_million`. Omit prices if you lack any of the three rates. Keep credentials out of the plan.
+
+Put each trusted, single-instruction CPU task under `tasks/ORG/NAME`. Match `ORG/NAME` in its `task.toml`. The [plan example](../examples/local_plan.py) pins each task's contents and resources in the order you give.
 
 ```sh
 python examples/local_plan.py --template training.json --output pinned.json \
   tasks/my-org/first tasks/my-org/second
-openclaw-gym validate pinned.json --tasks-dir tasks --package openclaw.tgz
+openclaw-gym validate pinned.json --tasks-dir tasks --package openclaw-2026.11.5.tgz
 ```
 
-For a grader metric other than `reward`, use [`TaskRef.from_local`](api.md#add-a-local-task) with `reward_key=`. Supply the same task root at run time. Choose a [Python policy](api.md#supply-a-policy) or [host gateway](runtime.md#connect-a-host-policy). The bundled policy only knows the fruit-count task.
+Use the same `tasks_dir="tasks"` with `gym.validate`, `gym.make` and `gym.run`. Supply your own policy for these tasks. Keep registry tasks and held-out benchmarks in [evaluation plans](evaluation.md).
+
+<details>
+<summary>Build and check the plan in Python</summary>
+
+```python
+import asyncio
+import openclaw_gym as gym
+
+plan = gym.Manifest.load("training.json")
+task = gym.TaskRef.from_local("tasks/my-org/first", reward_key="reward")
+plan = plan.with_trials(gym.TrialSpec(id="first", task=task))
+print(asyncio.run(gym.validate(plan, tasks_dir="tasks")))
+```
+
+Choose an existing grader metric for `reward_key`. `plan.with_trials` checks the new IDs, split and resources. Use `plan.trial("first")` to select one trial. You can omit the ID for a single trial.
+
+Validation checks the local tasks and installed Harbor version. Pass `package=` to check the OpenClaw tarball too. Validation starts no containers. It cannot establish runtime limits, the served model or the bill.
+
+</details>
+
+## Collect and replay runs
+
+[Collect two episodes](../examples/collect.py) with the built-in policy. Replay the first trace to check the result.
+
+```sh
+python examples/collect.py --package openclaw-2026.11.5.tgz --output runs/pair
+openclaw-gym replay runs/pair/0001.json
+```
+
+Replay reports four frames. The script saves `0001.json` and `0002.json` plus three training rows per trial in `practice-1.jsonl` and `practice-2.jsonl`. Keep these files private.
+
+To export an existing trace without another run, use `openclaw-gym export TRACE --output rows.jsonl`.
+
+- `gym.run` runs trials in order. `result.trace_paths` lists the saved files. `result.traces()` loads one at a time.
+- Check `result.ok`. A truncation or uncertain cleanup makes it false. Gym stops on policy failure, uncertain cleanup or a truncated custom policy. The practice policy can continue after other truncations.
+- Cancellation waits for the driver and saves the available outcome. The Python caller owns logs and signals. The CLI writes `runner.log` and [reports an exit code](evaluation.md#read-the-result).
+
+<details>
+<summary>What is in each training row?</summary>
+
+`trace.transitions()` yields independent `openclaw-gym/transition-v1` rows. Each contains the request, action, next request, reward, end flags, timing, usage and attempt ID. The final row adds the episode, tool timings and outcome.
+
+An unanswered request has no row. An interrupted action can have both a next request and `truncated=True`. Check the outcome and the action before you train on a row. `trace.export(path)` writes to a new private JSONL file. Both methods reject evaluation traces.
+
+`trace.replay()` yields the original requests and final frame offline. `trace.final` gives the result directly. `trace.summary()` omits prompts, actions, model names, raw tool output and error details. Use non-sensitive trial IDs.
+
+</details>
 
 ## Gymnasium
 
-[gymnasium_loop.py](../examples/gymnasium_loop.py) wraps a single episode with `gymnasium.make("openclaw_gym.gymnasium:OpenClaw-v0", episode=episode)`. You can also use `OpenClawEnv(episode)` from `openclaw_gym.gymnasium`.
+The [example](../examples/gymnasium_loop.py) passes one episode to `gymnasium.make("openclaw_gym.gymnasium:OpenClaw-v0", episode=episode)`. You can also import `OpenClawEnv` from `openclaw_gym.gymnasium`.
 
 ```sh
 python -m pip install '.[gymnasium]'
 python examples/gymnasium_loop.py --package openclaw-2026.11.5.tgz --output runs/gym
 ```
 
-Expect `1.0 graded` and `runs/gym/trace.json`. Give each environment its own episode. Reset and close join the previous driver. Unconfirmed cleanup blocks reuse. Capture a trace before the next reset.
+Expect `1.0 graded` and `runs/gym/trace.json`. Give each environment its own episode.
 
-- One step covers one model response. The spaces hold variable-length dictionaries with native context and tool calls. Numeric flattening and vector batching are unavailable. Sampling an action returns a synthetic final message for API checks.
-- Seeding controls Gymnasium randomness. The task, OpenClaw and policy can still vary. Deadlines run while the policy samples. Use [async rollout](api.md#step-one-episode) for in-flight cancellation.
-- An empty observation marks the end. Gymnasium represents an unknown reward as `0.0` with `info["reward_known"] == False`. The trace retains `None`. Inspect `episode.outcome` if reset raises `gymnasium.error.Error` before the first decision.
+- One step submits one response. The spaces hold variable-length dictionaries. They support neither numeric flattening nor vector batching. A sampled action is a synthetic final message.
+- The seed controls Gymnasium randomness only. Agent deadlines continue while your policy samples. Reset and close wait for the previous driver.
+- An empty observation marks the end. If `info["reward_known"]` is false, ignore the `0.0` placeholder. The trace retains `None`. Check `episode.outcome` if reset fails before the first step.
 
 ## Hugging Face Datasets
 
-Use [dataset.py](../examples/dataset.py) to inspect the two traces above. The script prints only the trial, step, reward and end flags. To save one Dataset locally, use the CLI with a new path.
+To train on **decisions**, export a trace from the README. The [inspection script](../examples/dataset.py) prints only trial IDs, steps, rewards and end flags.
 
 ```sh
 python -m pip install '.[huggingface]'
-python examples/dataset.py runs/pair/0001.json runs/pair/0002.json
-openclaw-gym export runs/pair/0001.json --format huggingface --output runs/pair/dataset
+python examples/dataset.py runs/pears/0001.json
+openclaw-gym export runs/pears/0001.json --format huggingface --output runs/pears/dataset
 ```
 
 ```python
 from datasets import load_from_disk
 
-rows = load_from_disk("runs/pair/dataset")
+rows = load_from_disk("runs/pears/dataset")
 assert list(rows["reward"]) == [0.0, 0.0, 1.0]
 assert rows[2]["terminated"] and rows[2]["episode"]["outcome"]["reward_valid"]
 ```
 
-For multiple traces, pass an ordered iterable of `Trace` objects to `as_dataset(traces)` or `save_dataset(traces, path)` from `openclaw_gym.huggingface`. Use a fresh local `Path`. Both functions materialize the batch in memory. Keep batches small. The writer creates an owner-only directory. Nothing goes to the Hub.
+For several traces, use `as_dataset(traces)` or `save_dataset(traces, path)` from `openclaw_gym.huggingface`. Both build the batch in memory and reject empty or evaluation data. The writer creates a new private directory. It uploads nothing.
 
-`Json` columns preserve varying request, response and tool shapes. Usage and rewards can be null. Only the final transition includes `episode`. The adapter rejects empty batches and any evaluation data before writing.
+JSON columns preserve tool and response formats. Rewards and usage can be null. Only the final row carries the episode. For token IDs, loss masks and log probabilities, use the [Prime renderer](../integrations/prime/README.md#train-with-the-prime-renderer).
+
+## Build an OpenEnv Space
+
+To share a **playable exercise**, build a Docker Space. The client can read the list, submit a count and finish. The server chooses the paths and runs one session at a time.
+
+```sh
+python -m pip install '.[openenv]'
+openclaw-gym hf space --output runs/space
+openenv validate runs/space --level static --skip-build
+docker build -t openclaw-practice runs/space
+docker run --rm --init --cpus 2 --memory 4g -p 127.0.0.1:8000:8000 openclaw-practice
+```
+
+In another terminal with the same virtual environment, run `openclaw-gym hf play`. Expect `{"status": "graded", "reward": 1.0}`. Use `--port PORT` for a different local port. For an existing public deployment, use `openclaw-gym hf play --space OWNER/NAME`.
+
+The `hf space` command writes `openenv.yaml`, the server, [client](../src/openclaw_gym/space_assets/client.py), Dockerfile and validation plan locally. The build needs the Python and npm registries. It checks the OpenClaw package. Each episode uses temporary state. For full model requests and saved traces, use the [Harbor worker](#hugging-face-openenv).
+
+## Share a Harbor task
+
+To share the **task and grader**, create a Hugging Face Hub dataset. These commands work offline with the base install. They stage the fruit-count task and load a private copy.
+
+```sh
+openclaw-gym hf dataset --output runs/hub
+openclaw-gym hf load runs/hub --output runs/local
+openclaw-gym validate runs/local/practice.json --tasks-dir runs/local/tasks
+```
+
+Only `runs/hub` contains the dataset card and five task files intended for publication. Review that directory before uploading anything. Keep run directories, traces and evaluation tasks private. Harbor reads `runs/hub/tasks`. OpenEnv discovers the task with `openenv.harbor.tasks.resolve_task_dirs("runs/hub")`.
+
+For an existing Hub dataset, install `.[huggingface]`. Set `REPO` to the dataset ID and `REVISION` to the full 40-character commit SHA. Use a fresh destination.
+
+```sh
+openclaw-gym hf load "$REPO" --revision "$REVISION" --output runs/from-hub
+```
+
+The loader accepts only the exact installed practice files. It checks their bytes before reading task configuration and ignores remote plans. To run your local copy with Harbor, use the new plan and its task directory.
+
+```sh
+openclaw-gym run runs/local/practice.json \
+  --tasks-dir runs/local/tasks --package openclaw-2026.11.5.tgz \
+  --output runs/hub-episode
+```
+
+In Python, import `export_space`, `export_practice` or `load_practice` from `openclaw_gym.hub`. Give the loader a local `Path` or a Hub ID and `revision=`. It returns a `Manifest`.
 
 ## Hugging Face OpenEnv
 
-Use a trusted, isolated host. The worker accepts one session at a time on unauthenticated loopback. Any process with port access can see private observations or drive the task. Keep the port private.
+To send **full model responses**, start the Harbor worker on a trusted, isolated host. Keep its loopback port private. Any process with access can see requests and control the episode.
 
 ```sh
 python -m pip install '.[openenv]'
@@ -81,20 +257,12 @@ python -m openclaw_gym.openenv examples/practice.json \
   --package openclaw-2026.11.5.tgz --output runs/openenv --port 8000
 ```
 
-Run the [WebSocket client](../examples/openenv_client.py) in a second shell on the same host.
+In another terminal on the same host, run `python examples/openenv_client.py --port 8000`. The [client](../examples/openenv_client.py) checks the plan digest on reset. Expect `1.0 graded` and `runs/openenv/<attempt>/trace.json`. Stop the worker with Ctrl-C after the client closes.
 
-```sh
-python examples/openenv_client.py --port 8000
-```
+The worker accepts one session at a time. Each reset starts a fresh attempt. Seeds and episode IDs cannot change the task or seed the model. The client sends a completed Responses object for each request. Check `terminated`, `truncated` and `outcome`. A failure can leave a null reward even on reset.
 
-Expect `1.0 graded` and `runs/openenv/<attempt>/trace.json`. Stop the worker with Ctrl-C after the client closes. The client checks the plan digest at reset. Its 1,500-second message timeout covers the 1,200-second practice budget and cleanup.
+Reset and disconnect close the prior attempt. If the connection drops, check the trace and [project cleanup](evaluation.md#check-shutdown). A missing trace leaves the result unknown.
 
-Each reset starts a fresh attempt for the configured trial. A seed or episode ID cannot change the task or seed the model. The observation contains the full Responses request. Send a completed Responses object. Check `terminated`, `truncated` and `outcome`. Failures retain a null reward, including on reset.
+For Python, wrap the episode in `OpenClawEnvironment` from `openclaw_gym.openenv`. Call `reset()`, then `step(OpenClawAction(response=reply))` and always `close()`.
 
-Reset and disconnect close the previous attempt. If a connection drops, check the saved trace and [project cleanup](runtime.md#check-shutdown). Treat an absent trace as an unknown result.
-
-For local Python use, wrap a training episode in `OpenClawEnvironment(episode)` from `openclaw_gym.openenv`. Call `reset()`, then `step(OpenClawAction(response=reply))`, and always `close()`. The server runs these blocking calls on OpenEnv's session executor.
-
-## Prime Intellect Verifiers
-
-Connect the [Verifiers taskset and harness](../integrations/prime/README.md) to the OpenEnv worker from a separate Python environment on the same host. Verifiers and Harbor require different MCP versions. Choose native Responses for rollouts or the Prime renderer for text and function-call training. Join the Verifiers model calls to the Harbor grade using the worker attempt ID.
+Run [Prime Intellect Verifiers](../integrations/prime/README.md) in a separate environment on the same host. Its MCP dependency conflicts with Harbor.

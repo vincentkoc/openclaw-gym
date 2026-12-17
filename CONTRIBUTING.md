@@ -27,9 +27,10 @@ Keep the [bundled practice plan](src/openclaw_gym/practice.json) as the single s
 
 ## Check the native bridge
 
-These optional checks need the [checked practice tarball](README.md#run-the-secretless-example). Use an isolated worker. Package installation can access the network. Set `GYM_PREFIX` to a fresh directory outside the checkout.
+Download the [practice tarball](README.md#run-it-with-openclaw) with npm. Check it before these optional tests. Use an isolated worker. Package installation can access the network. Set `GYM_PREFIX` to a fresh directory outside the checkout.
 
 ```sh
+openclaw-gym validate examples/practice.json --package openclaw-2026.11.5.tgz
 npm install --prefix "$GYM_PREFIX" --ignore-scripts --no-audit --no-fund ./openclaw-2026.11.5.tgz
 python tests/native_smoke.py "$GYM_PREFIX/node_modules/openclaw"
 ```
@@ -38,7 +39,7 @@ The script runs `openclaw agent --local` with a fresh home and state, a read-onl
 
 ## Check a Docker worker
 
-Use Docker Compose v2 and the [worker prerequisites](docs/runtime.md#check-the-worker). The first run needs the task image and npm dependencies. Run the checks serially.
+Use Docker Compose v2 and the [worker prerequisites](docs/evaluation.md#check-the-worker). The first run needs the task image and npm dependencies. Run the checks serially.
 
 ```sh
 python tests/harbor_smoke.py openclaw-2026.11.5.tgz --controls

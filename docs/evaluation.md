@@ -1,29 +1,131 @@
-# Check a matched evaluation
+# Evaluate an OpenClaw agent
 
-Use a separate worker and output directory for evaluation. Start with one authorized task, one OpenClaw build, one model and one attempt. Keep the runner for any comparator independent. Treat Gym as a separate harness until you check a matched run.
+Start with one task and one attempt. Record the task version, the agent build and the model you want to test. After the run, check the grade, the provider's usage record and the worker separately. A passing grade tells you only that the task's verifier accepted the result.
 
-## Prepare the private manifest
+**Keep benchmarks out of training.** Use a separate worker and a new private directory. Gym lets you replay evaluation traces, but it rejects training exports. Keep task files, responses and traces out of the repository.
 
-Use the shape of [the practice plan](../src/openclaw_gym/practice.json). Replace the practice identities and limits as a unit. Keep the real plan, provider responses and task files out of the repository.
+For an interrupted run, go straight to [shutdown](#check-shutdown) and [usage](#reconcile-usage). For Terminal-Bench, use the [frozen profile](#frozen-terminal-bench-profile).
 
-| Manifest field | Source |
+## Prepare a plan
+
+Use the [practice plan](../src/openclaw_gym/practice.json) as a field reference. Replace the practice task, model and limits together. Keep the plan private.
+
+| Field | What to set |
 | --- | --- |
-| `split`, `harbor` | Use `evaluation` and `0.27.0`. |
-| `openclaw` | Pin the tarball version, full source commit and `sha256:` digest. The package and its embedded build record must agree. |
-| `node_version` | Set the exact Node version from the reference, for example `24.22.3`. Compare observed npm versions too. |
-| `artifact_transfer` | Use `safe-directory-modes-v1` when matching a run with directory mode preservation. Omit it for unmodified staging. |
-| `model` | Keep provider, requested ID, resolved snapshot, thinking level and requested service tier separate. Use `null` for an unresolved snapshot. The actual model and served tier are retained in the private replies. |
-| `trials` | Use unique IDs in execution order. For a registry task set `source` to `registry`, `name` to `organization/task` and `digest` to the immutable Harbor package revision with its `sha256:` prefix. The legacy task checksum is a different value. |
-| `task.resources`, `task.reward_key` | Copy the declared CPU, memory, storage and GPU values from the task. Select an existing grader metric. Never change verifier rules or task contents to accommodate an agent. |
-| `limits` | Match setup, agent and episode wall times, request count, maximum input reservation, per-request output cap and total token allowance. Harbor retains the task's own deadlines, including the verifier deadline. |
-| `usd_per_million` | Supply the reference rates for input, cached input and output, or use `null` if unknown. An estimate is meaningful only for the priced model and tier. |
+| `split` and `harbor` | `evaluation` and `0.27.0` |
+| `openclaw` | Tarball version, full source commit and `sha256:` digest. Check the embedded build record. |
+| `node_version` | Exact version from the reference run. Compare npm versions after startup. |
+| `model` | Provider, requested ID, resolved snapshot, thinking level and requested service tier. Use `null` for an unknown snapshot. |
+| `trials` | Unique IDs in run order. For each registry task use `source: registry`, `name: organization/task` and its immutable Harbor `sha256:` package revision. The legacy task checksum differs. |
+| `task.resources` and `task.reward_key` | Declared CPU, memory, storage and GPU values and an existing grader metric. Preserve the original task and verifier. |
+| `limits` | Setup, agent and episode deadlines, request count, input reservation, output cap and total tokens. The task's own deadlines still apply. |
+| `usd_per_million` | Input, cached input and output rates for the model and tier, or `null` if unknown. |
 
-The gym uses one model per manifest. For an interleaved comparison, drive one-trial plans in the original order under the same external budget owner. The gym never retries an HTTP decision. The gateway must enforce separate cumulative input and output caps, dollar ceilings and campaign-wide limits. Keep its ledger across invocations. A combined token budget cannot enforce those limits independently.
+Each plan uses one model. For interleaved comparisons, run single-trial plans in the original order. Keep a separate runner for the reference harness and one budget ledger across all attempts.
+
+## Check the worker
+
+Use an isolated Linux or macOS worker with Docker Compose v2. Allow access to the task image and npm dependencies. Check actual CPU, memory and disk limits on the worker. Harbor's Docker backend does not enforce the storage declaration.
+
+<details>
+<summary>Node setup, file ownership and verifier permissions</summary>
+
+- The agent uses Node 24 or 26. If the image lacks a compatible version, Harbor needs network access and a writable agent home for nvm. Setup records Node and npm versions. The bridge checks the Node pin at startup.
+- Gym puts the package, job and replies outside the workspace. It uses mode `0600` and the agent's numeric UID and GID, including an inherited image `USER`. The bridge checks the job, config and replies as that user.
+- For a separate non-root verifier under `umask 077`, set `"artifact_transfer": "safe-directory-modes-v1"` to preserve directory access. Gym masks source directory modes with `0755` on Harbor's filtered upload copy and restores owner access for cleanup. Files, symlinks, source artifacts and graders stay unchanged. Omitting this setting keeps Harbor's default staging and changes the plan digest.
+
+</details>
+
+## Connect a gateway
+
+Use a gateway that enforces separate input, output and dollar limits across the whole campaign. Match the per-request input allowance to the largest possible request. A combined token cap cannot enforce these limits independently.
+
+Set `RESPONSES_URL` to a full URL ending in `/responses` or `/v1/responses`. Use HTTPS, or HTTP on `127.0.0.1` or `[::1]`. Leave credentials, query strings and fragments out of the URL.
+
+For authentication, supply one host-only token per trial in order, starting with `OPENCLAW_GYM_TOKEN_1`. The CLI removes these variables before Harbor starts. An unset variable omits the authorization header. The agent uses a loopback endpoint. Keep provider credentials on the host.
+
+<details>
+<summary>Request, streaming and receipt checks</summary>
+
+The gateway client ignores ambient provider credentials and proxies. It follows no redirects and never retries. Gym forwards native tools, `store: false`, the output cap and any requested tier. An effort mismatch stops sampling. Missing effort or `none` means `off`. Gym normally declares reasoning support for other levels. The frozen profile leaves that choice to OpenClaw.
+
+The default path accepts JSON or an SSE stream with one terminal response. Both SSE transports check identity, completion and the trailer through EOF. Each event can use at most 8 MiB. The combined completion and trailer have a separate 8 MiB limit.
+
+Each completion needs the actual model and tier, input and output counts, and a response ID unique within the episode. Cached input and reasoning counts must fit their respective totals. A conflicting or reused receipt leaves the request unanswered. The gateway must settle its ledger before forwarding completion.
+
+</details>
+
+## Check the plan and run it
+
+Set `PLAN` and `PACKAGE` to your private manifest and OpenClaw tarball. Set `RUN` to a new private directory. For a frozen profile, use the [two-package commands](#frozen-terminal-bench-profile) instead.
+
+```sh
+openclaw-gym validate "$PLAN" --package "$PACKAGE" --resolve-tasks
+```
+
+Validation can download and rehash pinned tasks. It starts no containers or model requests. Require `package_checked: true` and an empty `pending_registry_tasks` list. Check trial order and both sets of resources before you spend anything.
+
+```sh
+openclaw-gym run "$PLAN" --package "$PACKAGE" --gateway "$RESPONSES_URL" --output "$RUN"
+openclaw-gym replay "$RUN/0001.json"
+```
+
+For local tasks, add `--tasks-dir` to both `validate` and `run`. Gym checks the Harbor lock and task contents again before startup. Run serially. Stop on any truncation, missing receipt or uncertain cleanup.
+
+## Read the result
+
+The CLI prints one JSON summary per attempt. Open `$RUN/0001.json` for the first private trace and `$RUN/runner.log` for diagnostics. Match the trace's `attempt` and Harbor trial ID to `$RUN/<attempt>/harbor/<attempt>/` for the lock, result and verifier output.
+
+| Exit | What to do |
+| --- | --- |
+| `0` | Check the grade and usage. A score of zero is a valid result. |
+| `1` | Inspect the incomplete attempt and check cleanup. |
+| `2` | Check inputs, paths and package versions. Choose a fresh output directory. |
+| `130` or `143` | After Ctrl-C or SIGTERM, check the last attempt and the worker before resuming. |
+
+`Trace.load` checks the manifest, decision order, budgets and timing. The digest identifies the normalized inputs and trial order. It cannot authenticate a grade. Compare the original reward map, reward validity and termination separately.
+
+### Check shutdown
+
+Give Harbor time to stop after a deadline or signal. Saving the trace and removing environments can take longer than the deadline. A missing trace gives no proof of cleanup.
+
+1. Read `trace.environments` or `driver.runtimes` for the agent and any separate verifier. Compare observed image IDs, container IDs, configured limits, user and workspace access.
+2. Require `project_removed: true` for each environment. Gym checks containers, networks and volumes by exact Compose project label. All three queries must succeed and find nothing.
+3. If any check fails or stays unknown, stop. Inspect those exact projects on the same worker before continuing. Gym blocks reset while cleanup remains uncertain.
+
+### Reconcile usage
+
+Match every response ID to the gateway ledger in order. Check the actual model, served tier, token counts and settlement. **Never release a hold because a task passed.** Stop until you can explain any discrepancy.
+
+Before each decision Gym reserves the input allowance plus the output cap. Complete usage releases the unused portion. Missing usage holds the full reservation, even for a scripted policy. Inspect `trace.summary()["accounting"]` or call `accounting(plan, env.turns)` from `openclaw_gym.accounting`.
+
+| Field | Meaning |
+| --- | --- |
+| `reserved_tokens`, `reservation_usd` | All original reservations, including later releases. |
+| `charged_tokens` | Accepted usage plus outstanding reservations. |
+| `held_requests`, `held_tokens`, `held_reservation_usd` | Outstanding holds already included in the totals. |
+| `coverage`, `tokens` | Counts by dimension. A total needs that count on every decision. |
+| `observed_estimate_usd` | Estimate from complete input, cache and output counts and configured rates. |
+| `invoice_usd` | Always unknown. Use the provider ledger. |
+
+Input already includes cached tokens. Output already includes reasoning tokens. Count each once. For complete exchanges Harbor reports `n_input_tokens`, `n_cache_tokens` and `n_output_tokens` where available. The adapter leaves `cost_usd` unset.
+
+<details>
+<summary>Check tool timing and background work</summary>
+
+Call `openclaw_gym.timing.read_events(path)` on a private session's `events.jsonl`. Call `summary(env.turns)` on the result to compare ordered response IDs with the policy exchange. Check for missing, malformed and duplicate events.
+
+Tool intervals can overlap. A successful poll can report a failed command. The earliest matching terminal poll in the same trace, session and run gives an upper bound on completion. Missing evidence, duplicate identities or conflicting exit codes or signals leave `settled_at` unknown.
+
+`failed_tools` counts unsuccessful tool results. `failed_processes` counts a nonzero exit or signal once per background command. `pending_processes` counts commands without completion evidence.
+
+</details>
 
 ## Frozen Terminal-Bench profile
 
-In Python, build a plan from the approved trials and model ID. Select the resource mode and transport explicitly.
-This example reads a private evaluation manifest. It starts no trial.
+**Keep these results separate from the reference harness.** Both transports report `baseline_comparable: false` in validation, summaries and replay. Neither a fixture pass nor a matching plan proves score, billing or timing parity.
+
+Start with an approved evaluation plan. This Python example writes a new plan without running it.
 
 ```python
 import openclaw_gym as gym
@@ -42,124 +144,75 @@ plan = gym.Manifest.terminal_bench(
 plan.save("frozen.json", indent=2)
 ```
 
-The builder supplies the runtime, provider and budget pins below. Check them against the intended comparison.
+Choose one resource policy. Keep each task's original storage declaration.
 
-To stream gateway events, set these top-level fields in a private plan. Training plans reject the profile.
+- `terminal-bench-2026-12-16` gives both the agent and a separate verifier 2 CPUs and 4,096 MiB each. This includes verifiers that declare only one CPU.
+- `terminal-bench-task-native-2026-12-16` uses each phase's declared CPU and memory limits. It changes the manifest digest. Keep the two sets of results separate.
 
-```json
-{
-  "split": "evaluation",
-  "evaluation": {
-    "mode": "terminal-bench-2026-12-16",
-    "transport": "incremental-sse"
-  }
-}
+Set `PLAN` to `frozen.json`, `PACKAGE` to the original OpenClaw tarball and `EXPORTER` to the family exporter tarball. Set `RUN` to a new private directory. Use the [gateway](#connect-a-gateway) and worker settings above.
+
+```sh
+openclaw-gym validate "$PLAN" --package "$PACKAGE" \
+  --exporter-package "$EXPORTER" --resolve-tasks
 ```
 
-**Both transports remain non-comparable.** Validation, the normalized manifest, run summaries and replay report the selected transport and `baseline_comparable: false`. Keep grades and timings separate until the parent harness verifies runtime parity. Omitting `transport` keeps the previous `buffered-responses-to-sse` profile, which reconstructs events from a complete response. Omitting `evaluation` preserves the original gym behavior and manifest digest.
+Require `package_checked` and `exporter_checked` to be true and `pending_registry_tasks` to be empty. Compare `agent_resources` and `verifier_resources` with `effective_agent_resources` and `effective_verifier_resources`. Both verifier fields are null when the verifier shares the agent environment. Check enforcement on the worker.
 
-For a new comparison that preserves each task's resources, select
-`"mode": "terminal-bench-task-native-2026-12-16"`. It keeps the same package,
-transport, model and budget requirements. The resource policy is the only difference.
-Harbor uses the task's declared agent resources and its separate verifier's
-declared resources, with CPU and memory limits enforced independently. A shared
-verifier stays in the agent environment. This mode has a different manifest
-digest. Keep its results separate from the historical fixed-resource profile.
-
-Incremental evaluation requires a streaming Responses request and a `text/event-stream` gateway reply. The host keeps the credential and relays whole SSE events byte for byte, including reasoning and tool deltas. Harbor 0.27.0 carries these bytes on the bridge's stdin. Only one block of up to 64 KiB can await a Node HTTP write acknowledgement. Each turn has its own sequence numbers. The host limits each event and the combined completion and trailer to 8 MiB each.
-
-The reference gateway owns billing. It settles its ledger after upstream EOF and before forwarding `response.completed` and its trailer. The gym then checks gateway EOF, response identity, usage, model and budget before delivering completion to Node. It keeps its local reservation open until Node acknowledges the final write. A disconnect at that point can leave the gym holding the full reservation even after the gateway settles. Stop on uncertainty and reconcile the external ledger before continuing.
-
-| Setting | Required value |
+| Pin | Required value |
 | --- | --- |
 | OpenClaw | `2026.12.12` at `a424da71de98ccc4e0fc38523c971a1160fbce9a`, SHA-256 `6b219dc203757409aba79207d602c237685b747d59c1fc429d4402eb72f1ab50` |
 | Family exporter | `@openclaw/openclaw-atif` `0.1.6` at `52f0726a3ae8a4e1ef35f622f7de7f1dbb6713bd`, SHA-256 `3e08269865e21d8e77e897196893457b25217a0e40f2dba9e3c26a50eb4fe776` |
-| Environment | Harbor `0.27.0`, Node `24.22.3`, no GPU, `safe-directory-modes-v1`. Fixed mode uses 2 CPUs and 4,096 MiB per phase, task-native mode uses each phase's declared resources |
-| Policy | `openai`, medium thinking, priority requested. Check for Fast service on every response. |
-| Timeouts | 1,200 seconds for setup, 900 for the agent, 2,700 for the episode |
-| Limits | 80 requests, 1,050,000 input tokens reserved per request, 16,384 output tokens per request, 4,032,768 total tokens |
-
-For either transport, the historical `terminal-bench-2026-12-16` mode applies the
-trial's fixed CPU and memory limits to both phases and keeps each phase's
-declared storage. A verifier that declares one CPU still gets a two-CPU limit in
-that mode. The task-native mode leaves that verifier at one CPU. In
-`validate --resolve-tasks`, compare the original `agent_resources` and
-`verifier_resources` with `effective_agent_resources` and
-`effective_verifier_resources`. A shared verifier uses the agent environment, so
-both verifier fields are null. The runner checks resources against the original
-task declarations before environment startup. Validation describes
-configuration. Check enforcement on the worker independently.
-
-Set `EXPORTER` to the original exporter tarball. The profile checks both package digests and build records. Use these commands in place of the default commands below. Require both `package_checked` and `exporter_checked` and an empty `pending_registry_tasks` before admitting a run.
+| Worker | Harbor `0.27.0`, Node `24.22.3`, no GPU, `safe-directory-modes-v1`. Compare npm with `11.19.1`. |
+| Model | `openai`, medium thinking, priority requested. Check `fast_served` for the whole run. |
+| Deadlines | 1,200 seconds for setup, 900 for the agent, 2,700 for the episode. |
+| Gym limits | 80 requests, 1,050,000 input tokens reserved per request, 16,384 output tokens per request, 4,032,768 tokens total. |
+| Gateway limits | 4,000,000 input tokens, 32,768 output tokens and the approved dollar caps. |
 
 ```sh
-openclaw-gym validate "$PLAN" --package "$PACKAGE" --exporter-package "$EXPORTER" --resolve-tasks
 openclaw-gym run "$PLAN" --package "$PACKAGE" --exporter-package "$EXPORTER" \
   --gateway "$RESPONSES_URL" --output "$RUN"
 openclaw-gym replay "$RUN/0001.json"
 ```
 
-The gateway still owns the separate 4,000,000 input and 32,768 output limits and dollar caps. Keep attempts serial with no retries. Check npm against `11.19.1`, the effective workspace access, actual tool schemas, prompt identity and `fast_served`. The adapter runs `setup --baseline --workspace .` and only adds `--skip-bootstrap` and `skipBootstrap` on a read-only workspace root. Harbor's `disable_web_search` adds `group:web` to the deny list. The provider model entry keeps its native ID and name. The request cap does not set `contextWindow` or `maxTokens`.
+[Reconcile the result](#read-the-result) before the next trial. Compare prompts, tool schemas, workspace access and the served tier on every response.
 
-Gym adds `ask_user` to Harbor's headless tool deny list. These runs have no user
-question channel, so exposing it produces an unavailable Gateway call. Existing
-denials, including Harbor's `message` denial and evaluation's `group:web`, are
-preserved. Pin the Gym commit when comparing tool inventories. Historical builds
-may have offered `ask_user`. Progress cards keep their existing behavior.
+<details>
+<summary>Transport, settlement and runtime differences</summary>
 
-Both frozen transports set `OPENAI_API_KEY=local-gym` for setup, the agent and the family exporter. OpenClaw checks the environment when selecting skills such as `openai-whisper-api` for the system prompt. The marker lets OpenClaw make that decision without a provider credential. The bridge discards inherited `OPENAI_*` and `OPENCLAW_GYM_TOKEN_*` variables from the child environment and sets `OPENAI_BASE_URL` to the same loopback `/v1` URL as the provider config. The bridge serves Responses only. Training and plans without this profile keep their existing environment behavior.
+In a JSON plan, set top-level `split` to `evaluation` and put `mode` and `transport` inside `evaluation`. Omitting `transport` selects `buffered-responses-to-sse`, which reconstructs events from a complete response. Omitting `evaluation` keeps the original behavior and digest. Training plans reject the profile.
 
-The pinned exporter writes the family trajectory and receipt under Harbor's `agent/atif/` and retained bundles under `agent/atif-source/`. The gym checks the receipt and uses the root session's events for timing. Inspect child sessions in the family artifacts. A partial or unavailable export leaves the grade intact and cannot establish parity. There is no fallback to the bundled exporter.
+`incremental-sse` needs a streaming request and a `text/event-stream` reply. The host forwards complete SSE events byte for byte, including reasoning and tool deltas, over the bridge's stdin. Only one block of up to 64 KiB can await Node's HTTP write acknowledgement. Each turn has its own sequence numbers.
+
+The reference gateway settles after upstream EOF and before forwarding `response.completed` and its trailer. Gym checks gateway EOF, identity, usage, model and budget before delivering completion to Node. It keeps its reservation until Node acknowledges the final write. A disconnect can leave a local hold after gateway settlement. Stop and reconcile the ledger.
+
+The default Gym agent skips bootstrap and uses the package's session exporter. Both frozen transports run `setup --baseline --workspace .`. They add `--skip-bootstrap` and `skipBootstrap` only for a read-only workspace root. The provider keeps the native model ID and name. The output cap sets neither `contextWindow` nor `maxTokens`.
+
+Harbor's `disable_web_search` denies `group:web`. The headless agent also denies `message` and `ask_user`. Older builds could offer `ask_user` without a way to answer. Pin the Gym commit when comparing tool inventories.
+
+The bridge drops inherited `OPENAI_*` and `OPENCLAW_GYM_TOKEN_*` values. It sets `OPENAI_API_KEY=local-gym` and a loopback `OPENAI_BASE_URL` for setup, the agent and the exporter. The marker preserves native skill selection, including `openai-whisper-api`, without a provider key. The bridge serves Responses only.
+
+The family exporter writes the trajectory and receipt under `agent/atif/` and keeps bundles under `agent/atif-source/`. Gym checks the receipt and uses the root session's events for timing. Inspect child sessions in the family artifacts. A partial export leaves the grade intact but cannot establish parity. Gym never substitutes its bundled exporter.
+
+</details>
 
 ## Run the native evaluation fixture
 
-Run this separately on an authorized Docker Compose v2 worker with the gym wheel installed. Set `PACKAGE` and `EXPORTER` to the original tarballs above and `RUN` to a new private path. Start with no provider credentials or `OPENCLAW_GYM_TOKEN_*` variables. The worker needs the Node image and Harbor's normal nvm and npm setup access. Both Responses endpoints are on loopback. The fixture accepts no alternate gateway, CLI, task or acknowledgement source.
+Use an authorized Docker Compose v2 worker with the Gym wheel installed. Supply the original packages above and a new `RUN` directory. Remove provider credentials and `OPENCLAW_GYM_TOKEN_*` variables first. The worker needs the Node image and normal nvm and npm access. A loopback server simulates the model, usage and Fast service tier. The fixture accepts only its own task, gateway and acknowledgement source.
 
 ```sh
 LITELLM_LOCAL_MODEL_COST_MAP=True python -I -m openclaw_gym.native_parity \
   --package "$PACKAGE" --exporter-package "$EXPORTER" --output "$RUN"
 ```
 
-The runner checks both package hashes and embedded build records. It generates a fresh local challenge and uses the frozen incremental evaluation profile for two serial trials. The separate verifier declares one CPU to exercise the override. The fixture inspects the running agent and verifier containers for limits of 2 CPUs and 4,096 MiB each.
+The fixture checks both package hashes and build records. It runs two serial trials with the real OpenClaw CLI and a separate verifier.
 
-To qualify the task-native profile, run the same command with
-`--mode terminal-bench-task-native-2026-12-16` and a new output directory. It
-requires the same roundtrip, truncation and cleanup evidence, but checks the
-verifier at its declared 1 CPU and 4,096 MiB. The agent remains at its declared
-2 CPUs and 4,096 MiB. The receipt records the selected mode. Neither invocation
-establishes a benchmark score or provider billing.
+1. **Round trip.** OpenClaw reads a fresh challenge and writes it back. Require grade 1, a complete family export, matching response IDs and successful `read` and `write` events. Check both projects are gone before the next trial.
+2. **Truncation.** The server cuts off `response.completed` after a split delta. Require `policy_failed` with `UncertainResponse`, no terminal acknowledgement or reward, and one hold of 1,066,384 tokens. Both projects must disappear. Never retry.
 
-1. OpenClaw reads the challenge and writes it back with its own tools. The verifier must award 1. The pinned family exporter must produce a complete receipt, matching response IDs and successful `read` and `write` events. The runner checks project cleanup before starting the next trial.
-2. A fresh agent receives a split text delta. The server then ends the HTTP body partway through `response.completed`. The gym must report `policy_failed` with `UncertainResponse`, no terminal acknowledgement or episode reward, and one held reservation of 1,066,384 tokens. There is no retry. Both projects must be gone.
+Each turn splits an argument or text delta across HTTP chunks, including a split within a UTF-8 character. The server waits up to 30 seconds for a passive observer to see `gym-ack` after Node's HTTP write callback. Turn, block and SHA-256 must match. This proves a write before upstream completion. It cannot establish when OpenClaw parsed the data.
 
-On every turn the server splits an argument or text delta across HTTP chunks, including a split inside the UTF-8 check mark. It withholds the rest for up to 30 seconds. A passive observer records the matching `gym-ack` on the Compose exec pipe after Node's HTTP write callback. The turn, block and SHA-256 of the entire delta must match. This proves a Node write before upstream completion. It cannot measure when OpenClaw parsed the bytes.
+Require exit 0 and `fixture_passed: true` in `$RUN/receipt.json`. Check `split_ns < delta_ack.observed_ns < release_ns` on the host monotonic clock. Expect three final acknowledgements in `roundtrip` and zero in `truncated`.
 
-Require exit 0 and `$RUN/receipt.json` with `fixture_passed: true`. For each delivery check `split_ns < delta_ack.observed_ns < release_ns` on the host monotonic clock. Expect three final acknowledgements in `roundtrip` and zero in `truncated`. The two private traces are `$RUN/roundtrip/0001.json` and `$RUN/truncated/0001.json`. On any unexpected failure, stop and inspect those traces, the matching Harbor logs and exact project labels before another attempt.
+The fixed profile checks 2 CPUs and 4,096 MiB for each phase. To test task-native limits, add `--mode terminal-bench-task-native-2026-12-16` and use a new directory. The verifier then gets 1 CPU and the agent gets 2. Memory stays at 4,096 MiB each.
 
-This fixture simulates the model, Fast tier and usage. The routing label `gpt-5.4` has no live provider behind it. A pass leaves `baseline_comparable=false`. It supplies no benchmark grade, billing proof or training data. Offline protocol tests and stand-in CLIs cannot establish native runtime parity.
-
-## Check the plan before spending
-
-Set `PLAN` and `PACKAGE` to the private files. The following check may download pinned task packages into Harbor's cache. It rehashes the task contents, checks resources and lists separate verifier requirements without starting Docker, an agent or a model request.
-
-```sh
-openclaw-gym validate "$PLAN" --package "$PACKAGE" --resolve-tasks
-```
-
-Require `package_checked` to be true and `pending_registry_tasks` to be empty. Compare the reported trial order and the agent and verifier resources with the reference. The runner checks the Harbor lock and checks the task again before environment startup. Runtime images can only be compared after startup.
-
-## Run and reconcile
-
-Use an authorized budget gateway. Supply a host-only trial token for each ordinal, starting with `OPENCLAW_GYM_TOKEN_1`. Set `RESPONSES_URL` to the full endpoint and `RUN` to a new private directory.
-
-```sh
-openclaw-gym run "$PLAN" --package "$PACKAGE" --gateway "$RESPONSES_URL" --output "$RUN"
-openclaw-gym replay "$RUN/0001.json"
-```
-
-1. Match the manifest digest and attempt to the private trace and Harbor trial ID. Inspect `$RUN/<attempt>/harbor/<attempt>/` for Harbor's lock, result and verifier files. Check the original reward map and validity separately from termination.
-2. Compare the observed image IDs for every environment, the Node/npm versions, effective user and workspace access. Check `project_removed` for each project. Let the CLI finish cleanup after a deadline or SIGTERM. If interrupted before a receipt, check the exact project labels on the same worker before continuing.
-3. Reconcile each response ID with the external ledger in order. Compare served model and tier, observed usage coverage and the gateway's settled or held amounts. A missing receipt, outstanding reservation or uncertain cleanup stops the comparison. Do not release a hold based on a score or a local estimate.
-4. Inspect native event coverage, failed tools, missing results and pending background commands. The default gym skips bootstrap and uses the package's own session export. Check the selected profile, actual tool list and transport before comparing runs.
-
-Evaluation traces support replay only. Do not put benchmark data into training plans, transition exports or public reports. Keep verifier contract disputes separate from model correctness findings.
+On failure, inspect `$RUN/roundtrip/0001.json` and `$RUN/truncated/0001.json`, the Harbor logs and the exact project labels. The fixture supplies no benchmark score, provider bill or training data.
