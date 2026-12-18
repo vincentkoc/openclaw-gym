@@ -1,7 +1,8 @@
 """Learn an index for each query shape, then try it on a fresh inbox."""
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from statistics import fmean
@@ -24,6 +25,7 @@ TASKS = Path(__file__).resolve().parents[1]
 TASK = TASKS / "examples/inbox"
 MODEL = "sqlite-index-v1"
 TRAINING_SEEDS = (13, 43)
+TRAINING_ROWS = 8_000
 type Scores = dict[str, dict[str, float]]
 
 
@@ -77,21 +79,38 @@ def episode(search: str, *, seed: int = FRESH_SEED, rows: int = FRESH_ROWS) -> E
     )
 
 
-async def train() -> Scores:
-    """Explore each action twice. Only the terminal rewards update the table."""
-    scores: Scores = {}
+@dataclass(frozen=True)
+class TrainingEpisode:
+    search: str
+    columns: str
+    seed: int
+    episode: Episode
+    reward: float
+
+
+async def training_episodes() -> AsyncIterator[TrainingEpisode]:
+    """Run the training grid without using the fresh inbox reserved for the demo."""
     for search in QUERIES:
-        scores[search] = {}
         for columns in INDEXES:
-            rewards = []
             for seed in TRAINING_SEEDS:
-                env = episode(search, seed=seed, rows=8_000)
+                env = episode(search, seed=seed, rows=TRAINING_ROWS)
                 end = await env.rollout(policy({search: columns}))
                 if not end.terminated or end.reward is None:
                     raise ValueError("index trial did not finish")
-                rewards.append(end.reward)
-            scores[search][columns] = fmean(rewards)
-    return scores
+                yield TrainingEpisode(search, columns, seed, env, end.reward)
+
+
+async def train() -> Scores:
+    """Explore each action twice. Only the terminal rewards update the table."""
+    rewards: dict[str, dict[str, list[float]]] = {
+        search: {columns: [] for columns in INDEXES} for search in QUERIES
+    }
+    async for trial in training_episodes():
+        rewards[trial.search][trial.columns].append(trial.reward)
+    return {
+        search: {columns: fmean(values) for columns, values in row.items()}
+        for search, row in rewards.items()
+    }
 
 
 def winners(scores: Scores) -> dict[str, str]:

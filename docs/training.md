@@ -241,6 +241,37 @@ Expect `1.0 graded` and `runs/gym/trace.json`. Give each environment its own epi
 
 ## Hugging Face Datasets
 
+To **try the SQLite trainer's decisions**, stage the examples in a new directory.
+This runs locally. It needs no model, Docker daemon, Hub account or saved trace.
+
+```sh
+python -m pip install '.[huggingface]'
+openclaw-gym hf bundle --output runs/hf
+```
+
+| Directory | Hub type | Contents |
+| --- | --- | --- |
+| `runs/hf/environment` | RL environment dataset | [Harbor tasks](#share-a-harbor-task) for fruit counting and SQLite indexing, with a registry for both |
+| `runs/hf/transitions` | Parquet dataset | 60 decisions from 20 synthetic training episodes, including the choices that scored poorly |
+| `runs/hf/space` | Docker Space | [Playable fruit count](#build-an-openenv-space) with the OpenEnv server and client |
+
+Each directory stands alone. Keep the parent directory and your private runs off the Hub.
+
+```python
+from datasets import load_dataset
+
+rows = load_dataset("runs/hf/transitions", split="train")
+for start in range(0, len(rows), 3):
+    write, finish = rows[start + 1], rows[start + 2]
+    print(write["query_family"], write["content"].strip(), round(finish["reward"], 3))
+```
+
+Use `await inbox_dataset()` from `openclaw_gym.huggingface` for the same rows in memory.
+The teaching policy tries every index on two 8,000-row inboxes. The 50,000-row
+inbox used to test the learned policy is separate.
+
+### Export your own training runs
+
 To train on **decisions**, export a trace from the README. The [inspection script](../examples/dataset.py) prints only trial IDs, steps, rewards and end flags.
 
 ```sh
@@ -296,6 +327,16 @@ For an existing Hub dataset, install `.[huggingface]`. Set `REPO` to the dataset
 
 ```sh
 openclaw-gym hf load "$REPO" --revision "$REVISION" --output runs/from-hub
+```
+
+To run the SQLite example from the bundle, select `--task inbox`. This also works
+with a pinned Hub repository. The CLI learns the index choices locally, then
+uses OpenClaw and Harbor to test the winning policy on a fresh inbox.
+
+```sh
+openclaw-gym hf load runs/hf/environment --task inbox --output runs/sql
+openclaw-gym run runs/sql/practice.json --tasks-dir runs/sql/tasks \
+  --package openclaw-2026.11.5.tgz --output runs/sql-episode
 ```
 
 The loader accepts only the exact installed practice files. It checks their bytes before reading task configuration and ignores remote plans. To run your local copy with Harbor, use the new plan and its task directory.
