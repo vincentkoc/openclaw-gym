@@ -108,6 +108,7 @@ class Episode:
         self._answer: asyncio.Future[Payload] | None = None
         self._offered = False
         self._waiting = False
+        self._receipt_ids: set[str] | None = None
         self.turns: list[Turn] = []
         self.outcome: Outcome | None = None
         self.elapsed_ms = 0
@@ -121,6 +122,10 @@ class Episode:
     async def reset(self) -> Frame:
         await self._start_episode(None)
         return await self._next()
+
+    @property
+    def uses_gateway(self) -> bool:
+        return self._receipt_ids is not None
 
     async def _start_episode(self, policy: Policy | None) -> asyncio.Task[Frame]:
         from openclaw_gym.gateway import ResponsesPolicy
@@ -147,7 +152,7 @@ class Episode:
         self._halt: Status | None = None
         self._policy_error: str | None = None
         self._charged = 0
-        self._receipt_ids: set[str] | None = set() if gateway is not None else None
+        self._receipt_ids = set() if gateway is not None else None
         stream = (
             gateway.stream if gateway is not None and self.plan.incremental else None
         )

@@ -53,6 +53,8 @@ The default path accepts JSON or an SSE stream with one terminal response. Both 
 
 Each completion needs the actual model and tier, input and output counts, and a response ID unique within the episode. Cached input and reasoning counts must fit their respective totals. A conflicting or reused receipt leaves the request unanswered. The gateway must settle its ledger before forwarding completion.
 
+Replay checks the same receipts for both frozen transports. New buffered gateway traces record `gateway_receipts: true`. For older frozen traces, reported usage on any turn requires a complete receipt on every answered turn. A script that supplies IDs without usage keeps the full reservation.
+
 </details>
 
 ## Check the plan and run it
@@ -146,7 +148,7 @@ plan.save("frozen.json", indent=2)
 
 Choose one resource policy. Keep each task's original storage declaration.
 
-- `terminal-bench-2026-12-16` gives both the agent and a separate verifier 2 CPUs and 4,096 MiB each. This includes verifiers that declare only one CPU.
+- `terminal-bench-2026-12-16` requires the task to declare 2 CPUs and 4,096 MiB for the agent. A separate verifier gets the same limits even if it declares only one CPU. If the agent declares different limits, keep the original task and plan declarations and use the task-native profile.
 - `terminal-bench-task-native-2026-12-16` uses each phase's declared CPU and memory limits. It changes the manifest digest. Keep the two sets of results separate.
 
 Set `PLAN` to `frozen.json`, `PACKAGE` to the original OpenClaw tarball and `EXPORTER` to the family exporter tarball. Set `RUN` to a new private directory. Use the [gateway](#connect-a-gateway) and worker settings above.

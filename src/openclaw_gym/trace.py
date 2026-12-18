@@ -52,6 +52,9 @@ class Trace(JsonRecord):
     family_export: ExportStatus | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    gateway_receipts: Literal[True] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     turns: tuple[Turn, ...]
     outcome: Outcome
 
@@ -78,6 +81,16 @@ class Trace(JsonRecord):
             raise ValueError("graded episode missing decisions or selected reward")
         previous = charged = 0
         response_ids = set()
+        # Old buffered traces have no policy marker. A script can supply IDs
+        # without usage, in which case the full reservation remains held.
+        receipts = (
+            self.manifest.incremental
+            or self.gateway_receipts
+            or (
+                self.manifest.evaluation is not None
+                and any("usage" in (t.response or {}) for t in self.turns)
+            )
+        )
         for i, turn in enumerate(self.turns):
             if prepare_request(self.manifest, turn.request, i, charged) != turn.request:
                 raise ValueError("request disagrees with manifest or budget")
@@ -93,10 +106,10 @@ class Trace(JsonRecord):
                 ):
                     raise ValueError("invalid response timing")
                 previous = turn.answered_ms
-                if self.manifest.incremental:
+                if receipts:
                     key = stream_receipt(turn.response)["id"]
                     if key in response_ids:
-                        raise ValueError("duplicate streamed response ID")
+                        raise ValueError("duplicate gateway response ID")
                     response_ids.add(key)
                 charge = response_charge(self.manifest, turn)
                 if isinstance(charge, str):
@@ -163,6 +176,9 @@ class Trace(JsonRecord):
             elapsed_ms=env.elapsed_ms,
             native=native,
             family_export=export_status,
+            gateway_receipts=True
+            if env.uses_gateway and not env.plan.incremental
+            else None,
             turns=tuple(env.turns),
             outcome=env.outcome,
         )

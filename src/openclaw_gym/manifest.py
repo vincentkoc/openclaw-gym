@@ -259,14 +259,18 @@ class Manifest(JsonRecord):
                 or self.model.thinking != "medium"
                 or self.model.service_tier != "priority"
                 or self.limits != REFERENCE_LIMITS
-                or any(
-                    t.task.resources != self.evaluation.resources(t.task.resources)
-                    for t in self.trials
-                )
             ):
                 raise ValueError(
                     "plan disagrees with the frozen Terminal-Bench profile"
                 )
+            for trial in self.trials:
+                declared = trial.task.resources
+                if declared != self.evaluation.resources(declared):
+                    raise ValueError(
+                        f"trial {trial.id}: the frozen profile requires the agent to "
+                        "declare 2 CPUs and 4096 MiB. Keep the task unchanged and "
+                        "use the task-native profile for other declarations."
+                    )
         if len({trial.id for trial in self.trials}) != len(self.trials):
             raise ValueError("trial IDs must be unique")
         for trial in self.trials:
