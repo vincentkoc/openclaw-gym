@@ -1,0 +1,130 @@
+name: Gym release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the matching GitHub release to Hugging Face
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gym-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      digest: ${{ steps.stage.outputs.digest }}
+      tag: ${{ steps.stage.outputs.tag }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - name: Build both distributions and install Gym
+        run: |
+          python -m pip install uv==0.13.6
+          dist="$RUNNER_TEMP/dist"
+          uv build --out-dir "$dist"
+          uv build integrations/prime --out-dir "$dist"
+          wheel=("$dist"/openclaw_gym-*.whl)
+          python -m pip install "${wheel[0]}[huggingface,openenv]" openenv==1.0.0 datasets==5.2.0 pyarrow==26.0.1
+          python -m pip check
+      - name: Stage Hub repositories from the installed wheel
+        id: stage
+        env:
+          LITELLM_LOCAL_MODEL_COST_MAP: "True"
+          HF_HUB_OFFLINE: "1"
+          HF_DATASETS_OFFLINE: "1"
+          GRADIO_ANALYTICS_ENABLED: "False"
+        run: |
+          python scripts/hub_release.py stage "$RUNNER_TEMP/dist" "$RUNNER_TEMP"
+          openclaw-gym hf validate "$RUNNER_TEMP/hub/space"
+          cd "$RUNNER_TEMP/release"
+          sha256sum -c SHA256SUMS
+          echo "digest=$(sha256sum SHA256SUMS | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          python -c 'from importlib.metadata import version; print("tag=v" + version("openclaw-gym"))' >> "$GITHUB_OUTPUT"
+      - name: Grade the staged Docker Space
+        env:
+          LITELLM_LOCAL_MODEL_COST_MAP: "True"
+          HF_HUB_OFFLINE: "1"
+          GRADIO_ANALYTICS_ENABLED: "False"
+        run: |
+          space="$RUNNER_TEMP/hub/space"
+          image="openclaw-practice:$GITHUB_SHA"
+          docker build --tag "$image" "$space"
+          python tests/space_smoke.py "$image" "$space"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openclaw-gym-${{ github.sha }}
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+
+  publish:
+    if: inputs.publish
+    needs: prepare
+    environment: huggingface
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: openclaw-gym-${{ github.sha }}
+          path: ${{ runner.temp }}/release
+      - name: Verify every downloaded file against the build
+        env:
+          DIGEST: ${{ needs.prepare.outputs.digest }}
+        run: |
+          cd "$RUNNER_TEMP/release"
+          echo "$DIGEST  SHA256SUMS" | sha256sum -c -
+          sha256sum -c SHA256SUMS
+      - name: Match the published GitHub release and its asset digests
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        with:
+          script: |
+            const fs = require("node:fs");
+            const {createHash} = require("node:crypto");
+            const path = require("node:path");
+            const {TAG, RUNNER_TEMP} = process.env;
+            const repo = context.repo;
+            const {data: commit} = await github.rest.repos.getCommit({...repo, ref: "refs/tags/" + TAG});
+            const {data: release} = await github.rest.repos.getReleaseByTag({...repo, tag: TAG});
+            if (commit.sha !== context.sha || release.draft || release.tag_name !== TAG) {
+              throw new Error("Publish the reviewed main commit as a GitHub release first");
+            }
+            const directory = path.join(RUNNER_TEMP, "release");
+            for (const name of fs.readdirSync(directory)) {
+              const hash = createHash("sha256").update(fs.readFileSync(path.join(directory, name))).digest("hex");
+              const asset = release.assets.find(a => a.name === name);
+              if (!asset || asset.state !== "uploaded" || asset.digest !== "sha256:" + hash) {
+                throw new Error("Missing or different release asset: " + name);
+              }
+            }
+      - name: Sync the three verified folders with per-repo OIDC
+        env:
+          HF_SPACE_ID: ${{ vars.HF_SPACE_ID }}
+          HF_ENVIRONMENT_ID: ${{ vars.HF_ENVIRONMENT_ID }}
+          HF_TRANSITIONS_ID: ${{ vars.HF_TRANSITIONS_ID }}
+        run: |
+          python -m pip install --only-binary=:all: huggingface_hub==2.8.0
+          python scripts/hub_release.py publish "$RUNNER_TEMP/release/openclaw-gym-hub.zip"

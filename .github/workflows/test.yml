@@ -14,8 +14,16 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.12"
-      - run: python -m pip install --group dev '.[gymnasium,huggingface,openenv]'
-      - run: ruff format --check . && ruff check . && ty check src tests
+      - name: Build both distributions and install Gym
+        run: |
+          python -m pip install uv==0.13.6
+          dist="$RUNNER_TEMP/dist"
+          uv build --out-dir "$dist"
+          uv build integrations/prime --out-dir "$dist"
+          wheel=("$dist"/openclaw_gym-*.whl)
+          python -m pip install --group dev "${wheel[0]}[gymnasium,huggingface,openenv]"
+          python -m pip check
+      - run: ruff format --check . && ruff check . && ty check src tests examples scripts
       - run: python -m pytest -q
         env:
           LITELLM_LOCAL_MODEL_COST_MAP: "True"
@@ -28,7 +36,8 @@ jobs:
           client="$RUNNER_TEMP/verifiers"
           python -m venv "$client"
           # The venv's bundled pip can predate dependency groups.
-          python -m pip --python "$client/bin/python" install --group dev .
+          wheel=("$RUNNER_TEMP"/dist/openclaw_gym_prime-*.whl)
+          python -m pip --python "$client/bin/python" install --group dev "${wheel[0]}"
           "$client/bin/python" -m pip check
           ty check --python "$client" .
           "$client/bin/python" -m pytest -q
@@ -44,11 +53,13 @@ jobs:
         env:
           LITELLM_LOCAL_MODEL_COST_MAP: "True"
           HF_HUB_OFFLINE: "1"
+          HF_DATASETS_OFFLINE: "1"
           GRADIO_ANALYTICS_ENABLED: "False"
         run: |
-          space="$RUNNER_TEMP/openclaw-space"
+          python scripts/hub_release.py stage "$RUNNER_TEMP/dist" "$RUNNER_TEMP"
+          (cd "$RUNNER_TEMP/release" && sha256sum -c SHA256SUMS)
+          space="$RUNNER_TEMP/hub/space"
           image="openclaw-practice:$GITHUB_SHA"
-          openclaw-gym hf space --output "$space"
           openclaw-gym hf validate "$space"
           docker build --tag "$image" "$space"
           python tests/space_smoke.py "$image" "$space"

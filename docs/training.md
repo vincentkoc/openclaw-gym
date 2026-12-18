@@ -255,7 +255,10 @@ openclaw-gym hf bundle --output runs/hf
 | `runs/hf/transitions` | Parquet dataset | 60 decisions from 20 synthetic training episodes, including the choices that scored poorly |
 | `runs/hf/space` | Docker Space | [Playable fruit count](#build-an-openenv-space) with the OpenEnv server and client |
 
-Each directory stands alone. Keep the parent directory and your private runs off the Hub.
+Each directory stands alone. The [release workflow](../CONTRIBUTING.md#release-on-github-and-hugging-face)
+syncs them to three Hub repos. Keep the parent directory and your private runs off the Hub.
+For [Gymnasium](#gymnasium), install the Gym wheel with its `gymnasium` extra.
+The [Prime client](../integrations/prime/README.md) has its own wheel and needs a separate Python environment.
 
 ```python
 from datasets import load_dataset
