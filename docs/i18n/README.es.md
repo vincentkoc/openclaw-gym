@@ -8,9 +8,9 @@ Entrena agentes de [OpenClaw](https://github.com/openclaw/openclaw) en Python y 
 
 [English](../../README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · **Español** · [Français](README.fr.md) · [Deutsch](README.de.md) · [Русский](README.ru.md)
 
-OpenClaw Gym es un entorno de aprendizaje por refuerzo. Tu política elige qué herramienta invocar a continuación y un evaluador comprueba el resultado.
+OpenClaw Gym es un entorno de aprendizaje por refuerzo para agentes que usan herramientas. Cada intento de resolver una tarea constituye un episodio. En cada paso, tu política decide qué hacer a partir de la tarea y de los resultados de las llamadas anteriores a las herramientas. Cuando el agente termina, un evaluador comprueba qué cambió en el espacio de trabajo y devuelve una recompensa.
 
-**50 000 mensajes y un solo índice.** ¿Qué índice crearías para obtener los 20 mensajes sin leer más recientes de un buzón? El mejor índice para buscar por remitente puede sacar un cero en esta consulta.
+Puedes empezar con una función de Python y herramientas simuladas y después ejecutar la misma política con OpenClaw en un contenedor. Consulta la traza guardada para ver qué archivos leyó el agente, qué escribió y qué puntuación obtuvo.
 
 ## Pruébalo sin Docker
 
@@ -22,6 +22,10 @@ python3 -m venv .venv
 python -m pip install .
 openclaw-gym demo sqlite
 ```
+
+## Ejemplo: cómo elegir un índice de SQLite
+
+**50 000 mensajes y un solo índice.** ¿Qué índice crearías para obtener los 20 mensajes sin leer más recientes de un buzón? El mejor índice para buscar por remitente puede sacar un cero en esta consulta.
 
 El [programa de entrenamiento](../../src/openclaw_gym/examples/sqlite.py) prueba cinco índices para dos tipos de búsqueda: por buzón y por remitente. Tras 20 episodios, conserva el índice con la mayor recompensa media para cada tipo. A continuación, el agente lee [la consulta](../../src/openclaw_gym/examples/inbox/environment/query.sql) y escribe una migración para una bandeja de entrada nueva.
 
@@ -39,30 +43,6 @@ write out/index.sql
 ```
 
 Gym simula el acceso a los archivos, pero [SQLite ejecuta la consulta](../../src/openclaw_gym/examples/inbox/environment/workload.py) antes y después de crear el índice. La recompensa es la proporción de pasos de la consulta que se ahorran, siempre que se obtengan las mismas 20 filas en el mismo orden. El número de pasos depende de la versión de SQLite y no incluye la creación del índice.
-
-## Prueba el índice equivocado
-
-Haz la búsqueda por buzón con el índice de remitente, luego con un índice solo de fecha y, por último, con el que la política aprendió a elegir.
-
-```python
-import asyncio
-from openclaw_gym.examples import sqlite
-
-best = sqlite.winners(asyncio.run(sqlite.train()))
-for index in (best["sender"], "received_at", best["mailbox"]):
-    env = sqlite.episode("mailbox")
-    agent = sqlite.policy({"mailbox": index})
-    result = asyncio.run(env.rollout(agent))
-    print(f"{index:<25} {result.reward:.4f}")
-```
-
-```text
-sender_id, received_at    0.0000
-received_at               0.9419
-mailbox_id, received_at   0.9977
-```
-
-Con el último índice, SQLite recorre un único buzón desde los mensajes más recientes y se detiene al encontrar 20 coincidencias.
 
 ## Ejecútalo con OpenClaw
 

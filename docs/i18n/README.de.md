@@ -8,9 +8,9 @@ Trainiere [OpenClaw](https://github.com/openclaw/openclaw)-Agenten in Python und
 
 [English](../../README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · **Deutsch** · [Русский](README.ru.md)
 
-OpenClaw Gym ist eine Umgebung für bestärkendes Lernen. Deine Strategie (Policy) wählt den nächsten Werkzeugaufruf aus. Ein Prüfprogramm bewertet das Ergebnis.
+OpenClaw Gym ist eine Umgebung für bestärkendes Lernen mit Agenten, die Werkzeuge nutzen. Jeder Versuch, eine Aufgabe zu lösen, bildet eine Episode. In jedem Schritt entscheidet deine Strategie (Policy) anhand der Aufgabe und der bisherigen Werkzeugergebnisse, was der Agent als Nächstes tut. Sobald er fertig ist, prüft ein Programm die Änderungen im Arbeitsverzeichnis und gibt eine Belohnung zurück.
 
-**50.000 Nachrichten, ein einziger Index.** Welchen Index würdest du anlegen, um die 20 neuesten ungelesenen Nachrichten eines Postfachs abzurufen? Der beste Index für die Suche nach Absender kann hier null Punkte bringen.
+Du kannst mit einer Python-Funktion und simulierten Werkzeugen beginnen und dieselbe Policy anschließend mit OpenClaw in einem Container ausführen. Sieh dir das gespeicherte Ablaufprotokoll an, um zu sehen, welche Dateien der Agent gelesen hat, was er geschrieben hat und wie das Prüfprogramm das Ergebnis bewertet hat.
 
 ## Ohne Docker ausprobieren
 
@@ -22,6 +22,10 @@ python3 -m venv .venv
 python -m pip install .
 openclaw-gym demo sqlite
 ```
+
+## Beispiel: Einen SQLite-Index auswählen
+
+**50.000 Nachrichten, ein einziger Index.** Welchen Index würdest du anlegen, um die 20 neuesten ungelesenen Nachrichten eines Postfachs abzurufen? Der beste Index für die Suche nach Absender kann hier null Punkte bringen.
 
 Das [Trainingsprogramm](../../src/openclaw_gym/examples/sqlite.py) testet fünf Indizes für zwei Arten von Suchanfragen: nach Postfach und nach Absender. Nach 20 Episoden behält es für jede Suchart den Index mit der höchsten durchschnittlichen Belohnung. Der Agent liest dann [die Abfrage](../../src/openclaw_gym/examples/inbox/environment/query.sql) und schreibt ein Migrationsskript für einen neuen Posteingang.
 
@@ -39,30 +43,6 @@ write out/index.sql
 ```
 
 Gym simuliert die Dateizugriffe, aber [SQLite führt die Abfrage aus](../../src/openclaw_gym/examples/inbox/environment/workload.py), einmal vor und einmal nach dem Anlegen des Index. Die Belohnung entspricht dem Anteil der eingesparten Abfrageschritte, sofern dieselben 20 Zeilen in derselben Reihenfolge zurückkommen. Die Schrittzahl hängt von der SQLite-Version ab. Das Anlegen des Index zählt nicht mit.
-
-## Den falschen Index ausprobieren
-
-Teste die Postfachsuche zuerst mit dem Absenderindex, dann mit einem reinen Datumsindex und schließlich mit dem Index, den die Policy im Training auszuwählen gelernt hat.
-
-```python
-import asyncio
-from openclaw_gym.examples import sqlite
-
-best = sqlite.winners(asyncio.run(sqlite.train()))
-for index in (best["sender"], "received_at", best["mailbox"]):
-    env = sqlite.episode("mailbox")
-    agent = sqlite.policy({"mailbox": index})
-    result = asyncio.run(env.rollout(agent))
-    print(f"{index:<25} {result.reward:.4f}")
-```
-
-```text
-sender_id, received_at    0.0000
-received_at               0.9419
-mailbox_id, received_at   0.9977
-```
-
-Mit dem letzten Index durchsucht SQLite nur ein Postfach, beginnt bei den neuesten Nachrichten und hört nach 20 Treffern auf.
 
 ## Mit OpenClaw ausführen
 
