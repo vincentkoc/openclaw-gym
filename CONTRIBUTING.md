@@ -9,7 +9,7 @@ python -m pip install --group dev '.[gymnasium,huggingface,openenv]'
 python -m pip check
 ruff format --check .
 ruff check .
-ty check src tests examples
+ty check src tests examples scripts
 LITELLM_LOCAL_MODEL_COST_MAP=True HF_HUB_OFFLINE=1 python -m pytest -q
 ```
 
@@ -68,9 +68,11 @@ openenv validate runs/space --level runtime --local
 
 The [native check](tests/space_smoke.py) uses read-only containers with 2 CPUs and 4 GiB of memory. It verifies the installed Python pins, OpenClaw version and runtime files against the staged Space. It checks the wrong answer, a fresh reset, disconnect cleanup, both clients and both runtime users. Expect rewards of 0 and 1. It removes each container by ID.
 
-Pull requests build and grade the exported Space on Linux. The image skips optional npm packages and compiles Python bytecode only for the server import path and the installed Gym package. If you change the tool set, check that the graded actions still work with this dependency set.
+Pull requests test both wheels on Linux, stage the release and grade its Docker Space. The image skips optional npm packages and compiles Python bytecode only for the server import path and the installed Gym package. If you change the tool set, check that the graded actions still work with this dependency set.
 
 The SDK can report successful startup even if OpenClaw cannot make its first request. Keep the graded check alongside the SDK report. OpenEnv 1.0.0 and 1.1.0 skip nine static checks. `hf validate` preserves that warning and separately checks the source digest against this installation's export.
+
+If the runtime report skips `runtime.resource_bounds`, read its evidence. A worker can enforce CPU and memory limits while the SDK cannot verify its disk limit.
 
 To refresh the Space's Python pins, stage a fresh Space after editing [project.toml](src/openclaw_gym/space_assets/project.toml). Resolve both Linux targets and compare them before replacing [requirements.txt](src/openclaw_gym/space_assets/requirements.txt).
 
@@ -82,3 +84,31 @@ for arch in x86_64 aarch64; do
 done
 cmp runs/x86_64.txt runs/aarch64.txt
 ```
+
+## Release on GitHub and Hugging Face
+
+In **Actions → Gym release → Run workflow**, select `main` and leave **Publish** off. This [preview](.github/workflows/publish.yml) builds both Python packages, [stages three Hub folders](docs/training.md#hugging-face-datasets) from the installed wheel, and grades the Docker Space. It creates a GitHub Actions artifact. Nothing goes to the Hub.
+
+### One-time setup
+
+Create two datasets and a blank Docker Space. Keep them private until you choose a license. Each repo needs an initial commit. A README and `.gitattributes` are fine. The sync stops before writing if a repo contains unrelated files.
+
+Create the GitHub environment `huggingface`, restrict deployments to `main` and add these variables.
+
+| Variable | Hub repo | Example ID |
+| --- | --- | --- |
+| `HF_ENVIRONMENT_ID` | Dataset with Harbor and OpenEnv tasks | `OWNER/openclaw-gym` |
+| `HF_TRANSITIONS_ID` | Dataset with SQLite decisions | `OWNER/openclaw-gym-sqlite` |
+| `HF_SPACE_ID` | Docker Space | `OWNER/openclaw-practice` |
+
+In each Hub repo’s settings, add a GitHub Actions [trusted publisher](https://huggingface.co/docs/hub/trusted-publishers) with write access for that repo. Match `repository=vincentkoc/openclaw-gym`, `branch=main` and `workflow=publish.yml`. No stored Hub token is needed.
+
+### Publish a version
+
+1. Download the preview artifact. Check `REVISION`, run `sha256sum -c SHA256SUMS` (`shasum -a 256 -c SHA256SUMS` on macOS) and inspect `openclaw-gym-hub.zip`.
+2. When approved, tag that commit with the Gym version (for example `v0.1.0`). Attach **all seven files inside** the artifact to the GitHub release and publish it.
+3. Run the workflow on the same commit with **Publish** on. It checks the tag and rebuilt asset hashes against the release, updates each repo and reads back the exact files. For a public Space, try `openclaw-gym hf play --space OWNER/openclaw-practice`.
+
+Use the preview from Actions for the release. The SQLite version affects the scores and the archive hash.
+
+The three writes are separate. Check the printed commit URLs before retrying a partial sync. The workflow never deletes files or changes visibility.
