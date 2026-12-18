@@ -40,3 +40,15 @@ jobs:
           package="$RUNNER_TEMP/openclaw.tgz"
           curl -fsSL --retry 3 -o "$package" https://registry.npmjs.org/openclaw/-/openclaw-2026.11.5.tgz
           python tests/harbor_smoke.py "$package" --inbox
+      - name: Build and grade the OpenEnv Docker Space
+        env:
+          LITELLM_LOCAL_MODEL_COST_MAP: "True"
+          HF_HUB_OFFLINE: "1"
+          GRADIO_ANALYTICS_ENABLED: "False"
+        run: |
+          space="$RUNNER_TEMP/openclaw-space"
+          image="openclaw-practice:$GITHUB_SHA"
+          openclaw-gym hf space --output "$space"
+          openclaw-gym hf validate "$space"
+          docker build --tag "$image" "$space"
+          python tests/space_smoke.py "$image" "$space"

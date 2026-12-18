@@ -66,7 +66,9 @@ python tests/space_smoke.py openclaw-practice runs/space
 openenv validate runs/space --level runtime --local
 ```
 
-The [native check](tests/space_smoke.py) uses read-only containers with 2 CPUs and 4 GiB of memory. It checks the wrong answer, a fresh reset, disconnect cleanup, both clients and both runtime users. Expect rewards of 0 and 1. It removes each container by ID.
+The [native check](tests/space_smoke.py) uses read-only containers with 2 CPUs and 4 GiB of memory. It verifies the installed Python pins, OpenClaw version and runtime files against the staged Space. It checks the wrong answer, a fresh reset, disconnect cleanup, both clients and both runtime users. Expect rewards of 0 and 1. It removes each container by ID.
+
+Pull requests build and grade the exported Space on Linux. The image skips optional npm packages and compiles Python bytecode only for the server import path and the installed Gym package. If you change the tool set, check that the graded actions still work with this dependency set.
 
 The SDK can report successful startup even if OpenClaw cannot make its first request. Keep the graded check alongside the SDK report. OpenEnv 1.0.0 and 1.1.0 skip nine static checks. `hf validate` preserves that warning and separately checks the source digest against this installation's export.
 

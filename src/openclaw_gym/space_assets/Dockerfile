@@ -1,4 +1,4 @@
-FROM node:24-bookworm AS native
+FROM node:24-bookworm-slim AS native
 WORKDIR /opt/native
 COPY openclaw_gym/practice.json .
 RUN set -eu; \
@@ -6,7 +6,7 @@ RUN set -eu; \
     sha="$(node -p "require('./practice.json').openclaw.digest.slice(7)")"; \
     package="$(npm pack --ignore-scripts --silent "openclaw@$version")"; \
     echo "$sha  $package" | sha256sum -c -; \
-    npm install --prefix /opt/native --ignore-scripts --no-audit --no-fund "./$package"
+    npm install --prefix /opt/native --omit=optional --ignore-scripts --no-audit --no-fund "./$package"
 
 # The CLI completes a skipped package lifecycle on first use. Run only the
 # verified OpenClaw hook while the package is still writable.
@@ -19,11 +19,9 @@ LABEL org.opencontainers.image.title="OpenClaw fruit count" \
       org.opencontainers.image.version="0.1.0"
 RUN apt-get update && apt-get install -y --no-install-recommends diffutils libatomic1 libstdc++6 \
     && rm -rf /var/lib/apt/lists/*
-COPY --from=native /usr/local/bin/node /usr/local/bin/node
-COPY --from=native /opt/native/node_modules /opt/native/node_modules
 WORKDIR /opt/gym
 COPY requirements.txt .
-RUN python -m pip install --no-cache-dir --only-binary=:all: --no-deps -r requirements.txt
+RUN python -m pip install --no-cache-dir --no-compile --only-binary=:all: --no-deps -r requirements.txt
 COPY __init__.py client.py pyproject.toml ./
 COPY server server
 COPY openclaw_gym openclaw_gym
@@ -33,9 +31,13 @@ RUN python -m pip install --no-cache-dir --no-deps . \
     && useradd --no-create-home --no-log-init --uid 65532 validator \
     && ln -s /tmp/openclaw-practice/app /app \
     && ln -s /tmp/openclaw-practice/logs /logs
-ENV HOME=/tmp HF_HUB_OFFLINE=1 GRADIO_ANALYTICS_ENABLED=False \
-    LITELLM_LOCAL_MODEL_COST_MAP=True PYTHONDONTWRITEBYTECODE=1
+ENV HOME=/tmp HF_HUB_OFFLINE=1 GRADIO_ANALYTICS_ENABLED=False LITELLM_LOCAL_MODEL_COST_MAP=True
 WORKDIR /opt
+# Cache bytecode for the actual server import path on the read-only worker.
+RUN --network=none --mount=type=tmpfs,target=/tmp python -c 'import openclaw_practice.server.app'
+ENV PYTHONDONTWRITEBYTECODE=1
+COPY --from=native /usr/local/bin/node /usr/local/bin/node
+COPY --from=native /opt/native/node_modules /opt/native/node_modules
 USER 1000:1000
 RUN --network=none --mount=type=tmpfs,target=/tmp node /opt/native/node_modules/openclaw/openclaw.mjs --version
 EXPOSE 8000
