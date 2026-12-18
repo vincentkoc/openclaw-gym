@@ -1,14 +1,55 @@
 # Train with OpenClaw
 
-Your policy chooses what the agent does next. Gym records each choice and the final score. Your trainer decides how to update the model.
-
-Start with the [Python install](../README.md#try-it-without-docker). The first example runs offline.
+Start with the [inbox example](../README.md#try-it-without-docker). A policy tells the agent what to do next. A trainer uses the final score to improve that policy.
 
 Using Hugging Face? [Package the task](#share-a-harbor-task), [build a playable Space](#build-an-openenv-space) or [save decisions locally](#hugging-face-datasets).
 
+## Learn from a grade
+
+The [inbox trainer](../src/openclaw_gym/examples/sqlite.py) keeps a table of rewards. It tries each index on two synthetic inboxes of 8,000 messages per query type. Only the last step earns a reward. A failed run has no grade, so training stops. A valid zero counts toward the average.
+
+Try a smaller action set. What would the policy pick if every index had to fit in one column?
+
+```python
+import asyncio
+from openclaw_gym.examples import sqlite
+
+scores = asyncio.run(sqlite.train())
+single = {
+    search: {key: score for key, score in row.items() if "," not in key}
+    for search, row in scores.items()
+}
+choices = sqlite.winners(single)
+print(choices)
+agent = sqlite.policy(choices)
+for search in choices:
+    end = asyncio.run(sqlite.episode(search).rollout(agent))
+    print(search, end.reward)
+```
+
+Expect `mailbox_id` for mailbox searches and `sender_id` for sender searches. The agent reads `query.sql` to choose between them. The new inbox has 50,000 messages. The [grader](../src/openclaw_gym/examples/inbox/environment/workload.py) accepts only the five listed migrations. It never runs arbitrary SQL from the agent.
+
+To try your choices [with OpenClaw](../README.md#run-it-with-openclaw), keep the same Python session and tarball.
+
+```python
+import openclaw_gym as gym
+
+result = asyncio.run(
+    gym.run(
+        sqlite.plan(),
+        policy=agent,
+        tasks_dir=sqlite.TASKS,
+        package="openclaw-2026.11.5.tgz",
+        output="runs/single",
+    )
+)
+for trace in result.traces():
+    print(trace.final.reward, trace.outcome.status)
+```
+
 ## Supply a policy
 
-What happens if the agent reads the right file but writes the wrong answer? Try both policies on the same fruit list.
+For a minimal tool example, `openclaw-gym demo` counts pears in a file. Try `openclaw-gym demo --count 0` to write the wrong answer. Here's how to change the write action in Python.
 
 ```python
 import asyncio
@@ -28,23 +69,6 @@ for policy in (write_zero, gym.practice):
 ```
 
 Expect `0.0` and then `1.0`. Each call to `gym.demo()` gives you a fresh [in-memory episode](../examples/offline.py). The simulation saves no trace.
-
-To check the same policy with the real grader, [set up OpenClaw](../README.md#run-it-with-openclaw). Keep the tarball and run this in the same Python session.
-
-```python
-result = asyncio.run(
-    gym.run(
-        gym.Manifest.practice(),
-        policy=write_zero,
-        package="openclaw-2026.11.5.tgz",
-        output="runs/zero",
-    )
-)
-for trace in result.traces():
-    print(trace.final.reward, trace.outcome.status)
-```
-
-Expect `0.0 graded`. The run succeeded and the answer was wrong. Use a new output directory for each run.
 
 A policy takes one request in the OpenAI Responses format and returns a completed response as a Python dictionary. Use an async function for model calls so Gym can cancel them at the deadline. The built-in `gym.practice` only handles fruit counting.
 
@@ -145,6 +169,19 @@ Validation checks the local tasks and installed Harbor version. Pass `package=` 
 
 ## Collect and replay runs
 
+After the [OpenClaw inbox run](../README.md#run-it-with-openclaw), inspect each tool decision and the terminal reward.
+
+```python
+from openclaw_gym import Trace
+
+trace = Trace.load("runs/inbox/0001.json")
+for step in trace.transitions():
+    action = step["action"]["output"][0]
+    print(action.get("name", "finish"), step["reward"])
+```
+
+The read and write each score zero. The final message ends the episode and carries the grade.
+
 [Collect two episodes](../examples/collect.py) with the built-in policy. Replay the first trace to check the result.
 
 ```sh
@@ -192,15 +229,16 @@ To train on **decisions**, export a trace from the README. The [inspection scrip
 
 ```sh
 python -m pip install '.[huggingface]'
-python examples/dataset.py runs/pears/0001.json
-openclaw-gym export runs/pears/0001.json --format huggingface --output runs/pears/dataset
+python examples/dataset.py runs/inbox/0001.json
+openclaw-gym export runs/inbox/0001.json --format huggingface --output runs/inbox/dataset
 ```
 
 ```python
 from datasets import load_from_disk
 
-rows = load_from_disk("runs/pears/dataset")
-assert list(rows["reward"]) == [0.0, 0.0, 1.0]
+rows = load_from_disk("runs/inbox/dataset")
+assert list(rows["reward"])[:2] == [0.0, 0.0]
+assert 0 < rows[2]["reward"] < 1
 assert rows[2]["terminated"] and rows[2]["episode"]["outcome"]["reward_valid"]
 ```
 
