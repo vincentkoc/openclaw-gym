@@ -3,13 +3,16 @@
 import asyncio
 import json
 import subprocess
+from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from pydantic import ValidationError
 
 from openclaw_gym.episode import Episode, Outcome
+from openclaw_gym.gateway import ResponsesPolicy
 from openclaw_gym.harbor import HarborDriver
 from openclaw_gym.manifest import Manifest
 from openclaw_gym.trace import Trace
@@ -19,6 +22,7 @@ from .fixtures import (
     TASK_NATIVE_MODE,
     evaluation,
     parse,
+    terminal,
 )
 
 
@@ -72,7 +76,7 @@ def test_explicit_frozen_mode_is_pinned_and_evaluation_only(mode):
         for field, value in (("cpus", 1), ("memory_mb", 8192)):
             raw = evaluation()
             raw["trials"][0]["task"]["resources"][field] = value
-            with pytest.raises(ValidationError, match="frozen"):
+            with pytest.raises(ValidationError, match="2 CPUs.*4096 MiB.*task-native"):
                 parse(raw)
     raw = plan.model_dump(mode="json")
     raw["trials"][0]["task"]["resources"]["gpus"] = 1
@@ -158,6 +162,7 @@ def test_missing_family_export_preserves_zero_grade_and_replay_only(tmp_path, se
     env = Episode(plan, driver.spec, driver)
     policy = AsyncMock(
         return_value={
+            "id": "scripted-answer",
             "status": "completed",
             "output": [],
             "service_tier": served,
@@ -170,6 +175,7 @@ def test_missing_family_export_preserves_zero_grade_and_replay_only(tmp_path, se
     assert list(replay.replay())[-1] == end
     summary = replay.summary()
     assert summary["status"] == "graded" and summary["reward"] == 0
+    assert summary["accounting"]["held_tokens"] == 1_066_384
     assert summary["evaluation"]["baseline_comparable"] is False
     assert summary["fast_served"] is (served == "fast")
     assert summary["family_export"] == "unavailable" and summary["native"] is None
@@ -195,3 +201,64 @@ def test_profile_builder_matches_the_independent_fixture(mode, transport):
     assert built.digest == expected.digest
     with pytest.raises(ValidationError, match="training only"):
         built.with_trials(Manifest.practice().trial())
+
+
+@pytest.mark.parametrize("transport", ["buffered-responses-to-sse", "incremental-sse"])
+def test_replay_rechecks_every_gateway_receipt(tmp_path, monkeypatch, transport):
+    raw = evaluation()
+    raw["evaluation"]["transport"] = transport
+    plan = parse(raw)
+    replies = iter((terminal(1), terminal(2)))
+
+    @asynccontextmanager
+    async def gateway(self, request):
+        yield httpx.Response(
+            200, headers={"Content-Type": "text/event-stream"}, content=next(replies)
+        )
+
+    class Graded(HarborDriver):
+        async def __call__(self, decide):
+            self.private = tmp_path / "attempt"
+            request = {
+                "model": "test-model",
+                "reasoning": {"effort": "medium"},
+                "stream": True,
+            }
+            for _ in range(2):
+                if plan.incremental:
+                    await decide(request, send=AsyncMock())
+                else:
+                    await decide(request)
+            return Outcome(status="graded", rewards={"reward": 1}, reward_valid=True)
+
+    monkeypatch.setattr(ResponsesPolicy, "_request", gateway)
+    env = Episode(plan, plan.trial(), Graded(plan, plan.trial(), tmp_path, tmp_path))
+    end = asyncio.run(env.rollout(ResponsesPolicy("http://127.0.0.1/responses")))
+    assert end.terminated
+    path = tmp_path / "trace.json"
+    Trace.capture(env).save(path)
+    trace = Trace.load(path)
+    assert trace.summary()["accounting"]["charged_tokens"] == 20
+    stripped = trace.model_dump(mode="json")
+    for turn in stripped["turns"]:
+        turn["response"] = {"status": "completed", "output": []}
+    with pytest.raises(ValidationError, match="receipt"):
+        Trace.model_validate_json(json.dumps(stripped))
+
+    # Older buffered traces have no explicit gateway marker.
+    for change in (
+        {"id": "resp_1"},
+        {"usage": None},
+        {
+            "usage": {
+                "input_tokens": 3,
+                "output_tokens": 7,
+                "output_tokens_details": {"reasoning_tokens": 8},
+            }
+        },
+    ):
+        data = trace.model_dump(mode="json")
+        data.pop("gateway_receipts", None)
+        data["turns"][1]["response"].update(change)
+        with pytest.raises(ValidationError, match="duplicate|receipt|usage"):
+            Trace.model_validate_json(json.dumps(data))

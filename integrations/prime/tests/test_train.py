@@ -47,7 +47,7 @@ def tokenizer_fixture(path):
     return fast
 
 
-async def sample(path, tokenizer):
+async def sample(path, tokenizer, *, repeat_id=False):
     prompts = []
     completions = []
 
@@ -67,7 +67,7 @@ async def sample(path, tokenizer):
         scores = [{"token": f"token_id:{i}", "logprob": -0.25} for i in tokens]
         return web.json_response(
             {
-                "request_id": f"request-{len(prompts)}",
+                "request_id": "request-1" if repeat_id else f"request-{len(prompts)}",
                 "choices": [
                     {
                         "token_ids": tokens,
@@ -120,3 +120,14 @@ def test_prime_renders_tool_turns_and_keeps_sampled_tokens(tmp_path):
         node = trace.nodes[step.node]
         assert node.sampled and list(node.token_ids[node.mask]) == ids
         assert list(node.logprobs) == [-0.25] * len(ids)
+
+
+def test_repeated_sampler_id_stops_before_the_second_worker_action(tmp_path):
+    episode, prompts, _, actions = asyncio.run(
+        sample(tmp_path, tokenizer_fixture(tmp_path), repeat_id=True)
+    )
+    assert len(prompts) == 2
+    assert [action["id"] for action in actions] == ["request-1"]
+    (trace,) = episode.traces
+    assert not episode.ok and trace.is_dropped and trace.rewards.get("harbor") is None
+    assert "harbor_grade" not in trace.info

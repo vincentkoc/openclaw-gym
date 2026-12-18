@@ -114,12 +114,30 @@ def check_response(
         )
     ):
         raise vf.HarnessError("inconsistent model usage")
+    for total, subset in (
+        ("input_tokens", "cached_tokens"),
+        ("output_tokens", "reasoning_tokens"),
+    ):
+        details = raw.get(f"{total}_details")
+        if details is None:
+            continue
+        if not isinstance(details, dict):
+            raise vf.HarnessError("invalid model usage details")
+        if subset in details:
+            value = details[subset]
+            if type(value) is not int or not 0 <= value <= counts[total]:
+                raise vf.HarnessError("inconsistent model usage details")
 
 
 class OpenClawHarness(vf.Harness[vf.HarnessConfig]):
     # Only a loopback client runs here. All model-directed work runs inside Harbor.
     EXECUTES_CODE = False
     NEEDS_CONTAINER = False
+
+    async def cleanup(self, trace: vf.Trace, runtime: vf.Runtime) -> None:
+        # Verifiers tracks failed rollouts and exclusion from training separately.
+        if "harbor_grade" not in trace.info:
+            trace.drop("missing Harbor grade")
 
     async def launch(
         self,
@@ -168,6 +186,7 @@ class OpenClawHarness(vf.Harness[vf.HarnessConfig]):
             if identity.get("manifest") != data.manifest or not identity.get("attempt"):
                 raise vf.HarnessError("unexpected OpenEnv training manifest or attempt")
             trace.info["gym_attempt"] = identity["attempt"]
+            response_ids: set[str] = set()
             while True:
                 if frame.metadata != identity:
                     raise vf.HarnessError("OpenEnv attempt changed during rollout")
@@ -203,4 +222,7 @@ class OpenClawHarness(vf.Harness[vf.HarnessConfig]):
                     response,
                     require_tier=obs["request"].get("service_tier") is not None,
                 )
+                if response["id"] in response_ids:
+                    raise vf.HarnessError("duplicate model response ID")
+                response_ids.add(response["id"])
                 frame = await env.step({"response": response})

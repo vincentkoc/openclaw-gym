@@ -91,6 +91,13 @@ async def peers(mode, generate=None):
             return web.json_response(
                 {**RESPONSE, "usage": {**RESPONSE["usage"], "total_tokens": 1}}
             )
+        if mode in ("overreason", "boolean-cache"):
+            usage = dict(RESPONSE["usage"])
+            if mode == "overreason":
+                usage["output_tokens_details"] = {"reasoning_tokens": 4}
+            else:
+                usage["input_tokens_details"] = {"cached_tokens": True}
+            return web.json_response({**RESPONSE, "usage": usage})
         if mode == "anonymous":
             return web.json_response({**RESPONSE, "model": ""})
         return web.json_response(RESPONSE)
@@ -223,7 +230,8 @@ def test_verifiers_intercepts_full_responses_and_scores_the_harbor_grade(mode, g
     episode, calls, actions, resets = asyncio.run(rollout(mode))
     assert episode.ok, (episode.errors, [t.errors for t in episode.traces])
     (trace,) = episode.traces
-    assert trace.ok and trace.reward == grade and trace.rewards["harbor"] is not None
+    assert trace.ok and not trace.is_dropped
+    assert trace.reward == grade and trace.rewards["harbor"] is not None
     assert len(resets) == 1 and resets[0]["data"]["manifest"] == MANIFEST
     assert len(calls) == 1 and calls[0]["input"] == REQUEST["input"]
     assert calls[0]["max_output_tokens"] == 256 and not calls[0]["store"]
@@ -236,27 +244,28 @@ def test_verifiers_intercepts_full_responses_and_scores_the_harbor_grade(mode, g
 
 
 @pytest.mark.parametrize(
-    "mode",
+    ("mode", "expected_calls"),
     [
-        "truncated",
-        "mismatch",
-        "model",
-        "unbounded",
-        "override",
-        "effort",
-        "unknown",
-        "inconsistent",
-        "anonymous",
+        ("mismatch", 0),
+        ("model", 0),
+        ("unbounded", 0),
+        ("override", 0),
+        ("effort", 0),
+        ("unknown", 1),
+        ("inconsistent", 1),
+        ("overreason", 1),
+        ("boolean-cache", 1),
+        ("anonymous", 1),
+        ("truncated", 1),
     ],
 )
-def test_truncated_worker_or_wrong_identity_never_scores(mode):
+def test_ungraded_rollouts_are_dropped(mode, expected_calls):
     episode, calls, actions, _ = asyncio.run(rollout(mode))
     assert not episode.ok
-    assert len(calls) == (
-        1 if mode in {"truncated", "unknown", "inconsistent", "anonymous"} else 0
-    )
+    assert len(calls) == expected_calls
     assert len(actions) == (1 if mode == "truncated" else 0)
-    assert all(t.rewards.get("harbor") is None for t in episode.traces)
+    (trace,) = episode.traces
+    assert trace.is_dropped and trace.rewards.get("harbor") is None
 
 
 def test_explicit_chat_client_preserves_inline_tools_and_cached_tokens():

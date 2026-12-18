@@ -134,8 +134,8 @@ async def _relay(
     return response, bytes(tail)
 
 
-def stream_receipt(response: object) -> Payload:
-    """Validate the completion before relaying or reconstructing a stream."""
+def stream_receipt(response: object, *, require_tier: bool = True) -> Payload:
+    """Check the receipt. Only the gateway contract requires a served tier."""
     if (
         not isinstance(response, dict)
         or response.get("status") != "completed"
@@ -143,7 +143,11 @@ def stream_receipt(response: object) -> Payload:
             isinstance(response.get(key), str) and response[key].strip()
             for key in ("id", "model")
         )
-        or response.get("service_tier") not in ("default", "priority", "fast", "flex")
+        or (
+            require_tier
+            and response.get("service_tier")
+            not in ("default", "priority", "fast", "flex")
+        )
         or Usage.observed(response).total is None
     ):
         raise UncertainResponse("missing or inconsistent gateway receipt")

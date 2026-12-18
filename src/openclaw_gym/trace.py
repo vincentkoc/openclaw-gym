@@ -52,12 +52,34 @@ class Trace(JsonRecord):
     family_export: ExportStatus | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    gateway_receipts: Literal[True] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     turns: tuple[Turn, ...]
     outcome: Outcome
 
     @property
     def spec(self) -> TrialSpec:
         return self.manifest.trial(self.trial_id)
+
+    def _check_receipts(self, *, gateway: bool) -> None:
+        seen: set[str] = set()
+        for turn in self.turns:
+            response = turn.response
+            if response is None:
+                continue
+            # Local trainers can submit actions without provider accounting.
+            usage = response.get("usage")
+            if not gateway and not (
+                {"id", "model"} <= response.keys()
+                and isinstance(usage, dict)
+                and {"input_tokens", "output_tokens"} <= usage.keys()
+            ):
+                continue
+            key = stream_receipt(response, require_tier=gateway)["id"]
+            if key in seen:
+                raise ValueError("duplicate response ID")
+            seen.add(key)
 
     @model_validator(mode="after")
     def check_trace(self) -> Self:
@@ -77,7 +99,17 @@ class Trace(JsonRecord):
         ):
             raise ValueError("graded episode missing decisions or selected reward")
         previous = charged = 0
-        response_ids = set()
+        # Old buffered traces have no policy marker. A script can supply IDs
+        # without usage, in which case the full reservation remains held.
+        if (
+            self.manifest.incremental
+            or self.gateway_receipts
+            or (
+                self.manifest.evaluation is not None
+                and any("usage" in (t.response or {}) for t in self.turns)
+            )
+        ):
+            self._check_receipts(gateway=True)
         for i, turn in enumerate(self.turns):
             if prepare_request(self.manifest, turn.request, i, charged) != turn.request:
                 raise ValueError("request disagrees with manifest or budget")
@@ -93,11 +125,6 @@ class Trace(JsonRecord):
                 ):
                     raise ValueError("invalid response timing")
                 previous = turn.answered_ms
-                if self.manifest.incremental:
-                    key = stream_receipt(turn.response)["id"]
-                    if key in response_ids:
-                        raise ValueError("duplicate streamed response ID")
-                    response_ids.add(key)
                 charge = response_charge(self.manifest, turn)
                 if isinstance(charge, str):
                     if (
@@ -163,6 +190,9 @@ class Trace(JsonRecord):
             elapsed_ms=env.elapsed_ms,
             native=native,
             family_export=export_status,
+            gateway_receipts=True
+            if env.uses_gateway and not env.plan.incremental
+            else None,
             turns=tuple(env.turns),
             outcome=env.outcome,
         )
@@ -218,6 +248,10 @@ class Trace(JsonRecord):
             raise ValueError("evaluation episodes cannot be exported for training")
         spec = self.spec
         end = self.final
+        # Legacy Prime traces lack a marker. Nested payloads also remain
+        # mutable after load. Check the whole episode before yielding any rows.
+        if end.terminated:
+            self._check_receipts(gateway=bool(self.gateway_receipts))
         for i, turn in enumerate(self.turns):
             if turn.response is None or turn.answered_ms is None:
                 break

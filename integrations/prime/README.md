@@ -59,6 +59,7 @@ The offline train test uses a tiny tokenizer and a simulated sampler. It runs Ve
 
 ## Check both records
 
+- The harness stops before sending a duplicate response ID or inconsistent usage to the worker. Cached tokens must fit within input tokens and reasoning tokens within output tokens. The unanswered request keeps its full reservation. Verifiers excludes ungraded attempts from training and reward averages.
 - Inspect the saved Verifiers trace. Require a successful, undropped trace with a `harbor` score. A grade of zero is valid. A failed reset, missing usage, changed attempt or ungraded termination must have no Harbor reward. The command exit status alone does not establish success.
 - Join `trace.info["gym_attempt"]` to `$RUN/<attempt>/trace.json`. Use `openclaw-gym replay` in the worker environment. Check response IDs, per-call usage, original grade and cleanup. For input totals, sum `prompt_tokens` and `cached_input_tokens` per call when available. Verifiers counts new context separately in `num_input_tokens`. Keep both sets of files private.
 - Stop after any failure or unresolved reservation. Reconcile the worker, provider ledger and exact owned projects before another attempt. Use one client, one rollout, concurrency one and no retries. Stop the worker after disconnecting.
