@@ -1,5 +1,6 @@
 """Exercise a local practice image on a disposable Docker worker."""
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -99,8 +100,56 @@ print('pending' if active or node else 'clear')
         time.sleep(0.2)
 
 
+def check_installation(container, space):
+    pins = dict(
+        line.split("==")
+        for line in (space / "requirements.txt").read_text().splitlines()
+    )
+    # Check installed files, not the build context retained under /opt/gym.
+    files = {
+        p.relative_to(space).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+        for directory in ("openclaw_gym", "server")
+        for p in (space / directory).rglob("*")
+        if p.is_file() and "__pycache__" not in p.parts
+    }
+    actual = docker(
+        "exec",
+        container,
+        "python",
+        "-c",
+        """
+import hashlib, json, sys
+from importlib.metadata import version
+from pathlib import Path
+from sysconfig import get_path
+site = Path(get_path('purelib'))
+paths = json.loads(sys.argv[2])
+print(json.dumps({
+    "pins": {name: version(name) for name in json.loads(sys.argv[1])},
+    "files": {p: hashlib.sha256(
+        ((site / 'openclaw_practice' if p.startswith('server/') else site) / p).read_bytes()
+    ).hexdigest() for p in paths},
+    "openclaw": json.loads(Path('/opt/native/node_modules/openclaw/package.json').read_text())['version'],
+}))
+""",
+        json.dumps(list(pins)),
+        json.dumps(list(files)),
+    )
+    plan = json.loads((space / "openclaw_gym/practice.json").read_text())
+    assert json.loads(actual) == {
+        "pins": pins,
+        "files": files,
+        "openclaw": plan["openclaw"]["version"],
+    }
+    print(
+        f"verified OpenClaw, {len(pins)} Python pins and {len(files)} installed files",
+        flush=True,
+    )
+
+
 def run(image, space):
     with worker(image) as (container, url):
+        check_installation(container, space)
         with GenericEnvClient(base_url=url, message_timeout_s=180) as client:
             first = client.reset()
             assert not first.done and first.observation["next_operation"] == "read", (
