@@ -140,6 +140,14 @@ class HarborDriver:
         environment = EnvironmentConfig(
             import_path="openclaw_gym.runtime:ObservedDocker", delete=True
         )
+        if self.spec.task.source == "shellbench":
+            # The public release includes legacy tasks without resource declarations.
+            allocation = self.spec.task.resources
+            environment.override_cpus = allocation.cpus
+            environment.override_memory_mb = allocation.memory_mb
+            environment.override_storage_mb = allocation.storage_mb
+            environment.cpu_enforcement_policy = ResourceMode.LIMIT
+            environment.memory_enforcement_policy = ResourceMode.LIMIT
         if self.plan.evaluation:
             if not self.plan.evaluation.task_native:
                 # Harbor copies these overrides into the separate verifier.
@@ -204,7 +212,7 @@ class HarborDriver:
             # Harbor applies overrides in place to the agent's task config.
             # Check the declaration against the same bytes covered by the digest.
             task = trial.task
-            if self.plan.evaluation:
+            if self.plan.evaluation or self.spec.task.source == "shellbench":
                 task = Task(task.task_dir)
             self.spec.task.verify(task)
 

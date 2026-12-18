@@ -172,7 +172,7 @@ class Resources(Record):
 
 
 class TaskRef(Record):
-    source: Literal["bundled", "local", "registry"]
+    source: Literal["bundled", "local", "registry", "shellbench"]
     name: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]*/[a-zA-Z0-9][a-zA-Z0-9_.-]*$")
     digest: Digest
     resources: Resources
@@ -194,11 +194,18 @@ class TaskRef(Record):
     def path(self, tasks_dir: Path | None) -> Path:
         if self.source == "bundled":
             return PRACTICE
+        if self.source == "shellbench" and tasks_dir is not None:
+            return tasks_dir / self.name.split("/")[1]
         if self.source == "local" and tasks_dir is not None:
             return (tasks_dir / self.name).resolve()
         raise ValueError("local task requires --tasks-dir")
 
     def verify(self, task: Task) -> Resources | None:
+        if self.source == "shellbench":
+            from openclaw_gym.shellbench import verify_task
+
+            verify_task(task, self)
+            return None
         digest, resources, verifier = _task_details(task)
         if task.name != self.name or digest != self.digest:
             raise ValueError("Harbor task name or digest mismatch")
@@ -275,9 +282,23 @@ class Manifest(JsonRecord):
             raise ValueError("trial IDs must be unique")
         for trial in self.trials:
             task = trial.task
+            name = task.name.lower()
+            # Two public ShellBench tasks declare other Harbor namespaces.
+            shellbench = (
+                task.source == "shellbench"
+                or name.startswith("shellbench/")
+                or name
+                in {
+                    "parsewave/e4ecde-t2-browser-form-fix",
+                    "computer-use/denver-reimbursement-pack",
+                }
+            )
+            if shellbench and self.evaluation:
+                raise ValueError("use a general evaluation plan for ShellBench")
             if self.split == "train" and (
                 task.source == "registry"
-                or task.name.lower().startswith("terminal-bench/")
+                or name.startswith("terminal-bench/")
+                or shellbench
             ):
                 raise ValueError("benchmark tasks are evaluation only")
             if self.split == "evaluation" and (

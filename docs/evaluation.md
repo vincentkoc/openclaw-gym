@@ -23,6 +23,28 @@ Use the [practice plan](../src/openclaw_gym/practice.json) as a field reference.
 
 Each plan uses one model. For interleaved comparisons, run single-trial plans in the original order. Keep a separate runner for the reference harness and one budget ledger across all attempts.
 
+## Try a public ShellBench task
+
+Install `openclaw-gym[huggingface]`. Pick a directory from the [20 public Harbor tasks](https://huggingface.co/datasets/OpenClaw/ShellBench/blob/e823fefcd509c7767df7f63b4733b9fb3df1b5aa/tasks.md). This example prepares a browser task with declared resources and no judge variables. It downloads files without starting Docker or calling a model.
+
+```sh
+openclaw-gym hf shellbench --task e4ecde-t2-browser-form-fix --output browser
+```
+
+Gym fetches the selected task and two indexes anonymously at the pinned revision. It checks the release digest and each selected file, restores executable bits and writes `browser/trial.json`. Put that object in the [plan's](#prepare-a-plan) `trials` array. For offline use, add `--snapshot PATH` pointing to a directory with `release.json`, `task-modes.json` and `tasks/<directory>/`.
+
+To reuse a general evaluation plan, add `--plan` and choose a fresh output path. Gym replaces the trial list and keeps your model, build, prices and limits. Training plans and frozen Terminal-Bench profiles are rejected.
+
+```sh
+openclaw-gym hf shellbench --snapshot browser --task e4ecde-t2-browser-form-fix \
+  --plan "$PLAN" --output check
+openclaw-gym validate check/evaluation.json --tasks-dir check/tasks
+```
+
+For the 15 tasks without resource declarations, supply CPU, memory and storage explicitly, for example `--resources 2 4096 8192` (memory and storage in MiB). The report lists any `AGENT_JUDGE_*` settings by name. Check the task image, verifier requirements and separate judge costs before running. Validation checks files and limits only.
+
+Keep these files and traces private and evaluation-only. The [dataset card](https://huggingface.co/datasets/OpenClaw/ShellBench) provides no license for redistribution. Gym's MIT license covers Gym's own work.
+
 ## Check the worker
 
 Use an isolated Linux or macOS worker with Docker Compose v2. Allow access to the task image and npm dependencies. Check actual CPU, memory and disk limits on the worker. Harbor's Docker backend does not enforce the storage declaration.

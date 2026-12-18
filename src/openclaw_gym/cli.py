@@ -15,7 +15,7 @@ from pydantic import ValidationError
 
 from openclaw_gym.episode import Payload
 from openclaw_gym.gateway import ResponsesPolicy
-from openclaw_gym.manifest import Manifest
+from openclaw_gym.manifest import Manifest, Resources
 from openclaw_gym.policy import practice, practice_action
 from openclaw_gym.runner import PreparedRun, RunResult, demo, prepare_run, validate
 from openclaw_gym.space_assets.client import add_play_arguments, play
@@ -159,6 +159,26 @@ def _dispatch(args: argparse.Namespace) -> int:
             print(json.dumps(hub.validate_space(args.space)))
         elif args.action == "bundle":
             print(json.dumps(asyncio.run(hub.export_bundle(args.output))))
+        elif args.action == "shellbench":
+            from openclaw_gym.shellbench import prepare
+
+            resources = None
+            if args.resources:
+                cpu, memory, storage = args.resources
+                resources = Resources(
+                    cpus=float(cpu),
+                    memory_mb=int(memory),
+                    storage_mb=int(storage),
+                    gpus=0,
+                )
+            report = prepare(
+                args.task,
+                args.output,
+                snapshot=args.snapshot,
+                resources=resources,
+                plan=Manifest.load(args.plan) if args.plan else None,
+            )
+            print(json.dumps(report))
         else:
             source = Path(args.source)
             if args.revision is not None or not source.is_dir():
@@ -245,7 +265,7 @@ def main() -> None:
         "--output", type=Path, help="new directory for the private Harbor run"
     )
     hf = commands.add_parser(
-        "hf", help="stage, validate, load or play a Hugging Face practice environment"
+        "hf", help="work with Hugging Face datasets and OpenEnv Spaces"
     )
     actions = hf.add_subparsers(dest="action", required=True)
     dataset = actions.add_parser(
@@ -269,7 +289,21 @@ def main() -> None:
     load.add_argument("source", help="local dataset directory or Hub dataset ID")
     load.add_argument("--task", choices=("fruit-count", "inbox"), default="fruit-count")
     load.add_argument("--revision", help="full dataset commit SHA for a Hub download")
-    for action in (dataset, space, load, bundle):
+    benchmark = actions.add_parser(
+        "shellbench", help="prepare one public ShellBench task for evaluation"
+    )
+    benchmark.add_argument("--task", required=True, help="public task directory name")
+    benchmark.add_argument("--snapshot", type=Path, help="use a local release offline")
+    benchmark.add_argument(
+        "--plan", type=Path, help="reuse settings from a general evaluation plan"
+    )
+    benchmark.add_argument(
+        "--resources",
+        nargs=3,
+        metavar=("CPUS", "MEMORY_MIB", "STORAGE_MIB"),
+        help="allocation for tasks without declarations",
+    )
+    for action in (dataset, space, load, bundle, benchmark):
         action.add_argument(
             "--output", type=Path, required=True, help="new local directory"
         )
