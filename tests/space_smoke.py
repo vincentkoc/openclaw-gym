@@ -48,6 +48,7 @@ def worker(image, *, user=None):
         assert limits["ReadonlyRootfs"]
         assert record["Config"]["User"] == (user or "1000:1000")
         labels = record["Config"]["Labels"]
+        assert labels["org.opencontainers.image.licenses"] == "MIT"
         for field in ("title", "description", "source", "version"):
             assert labels[f"org.opencontainers.image.{field}"]
         assert not (limits["Privileged"] or limits["Devices"] or limits["PidMode"])
@@ -119,12 +120,15 @@ def check_installation(container, space):
         "-c",
         """
 import hashlib, json, sys
-from importlib.metadata import version
+from importlib.metadata import distribution, version
 from pathlib import Path
 from sysconfig import get_path
 site = Path(get_path('purelib'))
 paths = json.loads(sys.argv[2])
+package = distribution("openclaw-gym-practice")
 print(json.dumps({
+    "license": package.metadata["License-Expression"],
+    "notice": package.read_text("licenses/LICENSE"),
     "pins": {name: version(name) for name in json.loads(sys.argv[1])},
     "files": {p: hashlib.sha256(
         ((site / 'openclaw_practice' if p.startswith('server/') else site) / p).read_bytes()
@@ -137,6 +141,8 @@ print(json.dumps({
     )
     plan = json.loads((space / "openclaw_gym/practice.json").read_text())
     assert json.loads(actual) == {
+        "license": "MIT",
+        "notice": (space / "LICENSE").read_text(),
         "pins": pins,
         "files": files,
         "openclaw": plan["openclaw"]["version"],

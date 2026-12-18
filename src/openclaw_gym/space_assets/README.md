@@ -4,6 +4,7 @@ emoji: 🍐
 colorFrom: green
 colorTo: yellow
 sdk: docker
+license: mit
 app_port: 8000
 tags:
   - openenv

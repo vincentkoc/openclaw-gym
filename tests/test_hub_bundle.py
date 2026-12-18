@@ -4,14 +4,15 @@ import asyncio
 import json
 import subprocess
 import sys
-from importlib.metadata import version
+from importlib.metadata import distribution, version
+from pathlib import Path
 
 import pytest
 from datasets import load_dataset
 from harbor.models.job.config import DatasetConfig
 from harbor.models.registry import Registry
 from harbor.models.task.task import Task
-from huggingface_hub import DatasetCard
+from huggingface_hub import DatasetCard, SpaceCard
 from openenv.harbor.tasks import resolve_task_dirs
 
 from openclaw_gym.examples import sqlite
@@ -53,9 +54,25 @@ def test_staging_is_repeatable_and_never_merges_with_existing_files(bundle, tmp_
     assert (other / "private.jsonl").read_text() == "not for publication"
 
 
+def test_each_hub_repo_carries_the_installed_gym_license(bundle):
+    package = distribution("openclaw-gym")
+    assert package.metadata["License-Expression"] == "MIT"
+    notice = (Path(__file__).resolve().parents[1] / "LICENSE").read_text()
+    assert package.read_text("licenses/LICENSE") == notice
+    for root in bundle.iterdir():
+        card = SpaceCard if root.name == "space" else DatasetCard
+        assert card.load(root / "README.md").data.license == "mit"
+        assert (root / "LICENSE").read_text() == notice
+
+
 def test_bundle_supports_harbor_openenv_and_gym(bundle, tmp_path):
     root = bundle / "environment"
-    assert {p.name for p in root.iterdir()} == {"README.md", "tasks", "registry.json"}
+    assert {p.name for p in root.iterdir()} == {
+        "LICENSE",
+        "README.md",
+        "tasks",
+        "registry.json",
+    }
     fruit, inbox = resolve_task_dirs(str(root), refresh=True)
     assert set(DatasetCard.load(root / "README.md").data.tags) == {
         "rl-environment",
@@ -83,6 +100,7 @@ def test_bundle_supports_harbor_openenv_and_gym(bundle, tmp_path):
 def test_bundle_parquet_contains_only_synthetic_sqlite_training_steps(bundle, tmp_path):
     root = bundle / "transitions"
     assert {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()} == {
+        "LICENSE",
         "README.md",
         "data/train.parquet",
     }

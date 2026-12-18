@@ -2,6 +2,8 @@
 name = "openclaw-gym-practice"
 version = "0.1.0"
 description = "Run the OpenClaw fruit-count task as a self-contained OpenEnv Space"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "harbor==0.27.0",

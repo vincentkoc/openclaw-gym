@@ -3,7 +3,7 @@
 import asyncio
 import json
 import re
-from importlib.metadata import version
+from importlib.metadata import distribution, version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -47,9 +47,18 @@ def _write_task(path: Path, files: dict[str, bytes]) -> None:
     (path / "tests/test.sh").chmod(0o755)
 
 
+def write_license(output: Path) -> None:
+    """Keep the installed distribution's notice with each standalone Hub repo."""
+    notice = distribution("openclaw-gym").read_text("licenses/LICENSE")
+    if not notice:
+        raise ValueError("missing MIT license in the installed openclaw-gym package")
+    (output / "LICENSE").write_text(notice)
+
+
 def _stage(output: Path, task: Path, plan: Manifest) -> TaskRef:
     plan.check_inputs()
     output.mkdir(mode=0o700, parents=True)
+    write_license(output)
     _write_task(output / task, _read_files(PRACTICE, _FILES))
     return plan.trial().task
 
@@ -218,8 +227,10 @@ def _stage_environments(output: Path) -> int:
         json.dumps([dataset.model_dump(mode="json", exclude_none=True)], indent=2)
         + "\n"
     )
+    write_license(environment)
     (environment / "README.md").write_text(f"""---
 pretty_name: OpenClaw Gym training tasks
+license: mit
 tags: [rl-environment, harbor, openenv]
 ---
 

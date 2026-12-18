@@ -91,7 +91,7 @@ In **Actions → Gym release → Run workflow**, select `main` and leave **Publi
 
 ### One-time setup
 
-Create two datasets and a blank Docker Space. Keep them private until you choose a license. Each repo needs an initial commit. A README and `.gitattributes` are fine. The sync stops before writing if a repo contains unrelated files.
+Create two datasets and a blank Docker Space. Start private for the first hosted check. Each repo needs an initial commit. A README and `.gitattributes` are fine. The sync stops before writing if a repo contains unrelated files. All three exports include the [MIT license](LICENSE).
 
 Create the GitHub environment `huggingface`, restrict deployments to `main` and add these variables.
 
