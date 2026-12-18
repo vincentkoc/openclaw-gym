@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+from openclaw_gym.manifest import Manifest
+
 # Include the training bridge and its import closure. Keep the CLI, benchmark
 # fixtures, private run data and the rest of the checkout out of the image.
 _RUNTIME = (
@@ -17,7 +19,6 @@ _RUNTIME = (
     "manifest.py",
     "openenv.py",
     "policy.py",
-    "practice.json",
     "runner.py",
     "runtime.py",
     "streaming.py",
@@ -29,8 +30,8 @@ _ASSETS = (
     "Dockerfile",
     "README.md",
     "client.py",
-    "openenv.yaml",
     "project.toml",
+    "requirements.txt",
     "server/__init__.py",
     "server/app.py",
     "server/driver.py",
@@ -38,8 +39,14 @@ _ASSETS = (
 )
 
 
-def write_assets(output: Path) -> None:
+def write_assets(output: Path, plan: Manifest) -> None:
     assets = Path(__file__).parent
+    plan.save(output / "openclaw_gym/practice.json", indent=2)
+    (output / "openenv.yaml").write_text(
+        (assets / "openenv.yaml.in")
+        .read_text()
+        .format(task=plan.trial().task, limits=plan.limits)
+    )
     (output / "__init__.py").write_text("from .client import play as play\n")
     outputs = output / "outputs"
     outputs.mkdir()

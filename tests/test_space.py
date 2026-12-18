@@ -18,7 +18,7 @@ def worker(monkeypatch):
 
     async def run(plan, decide):
         assert not active
-        active.append(True)
+        active.append(plan.limits.episode_sec)
         request = {"model": plan.model.requested, "input": [{"type": "message"}]}
         try:
             for tool, result in (("read", "pear\nlime\npear\n"), ("write", "ok")):
@@ -77,7 +77,7 @@ def test_space_isolates_resets_disconnects_and_a_zero_score(worker):
             reset = ws.receive_json()["data"]
             assert reset["observation"]["next_operation"] == "read"
             assert "request" not in reset["observation"]
-            assert active
+            assert active == [150]
             assert web.post("/reset", json={}).status_code == 409
             ws.send_json({"type": "step", "data": {"operation": "read"}})
             assert ws.receive_json()["data"]["observation"]["result"].count("pear") == 2

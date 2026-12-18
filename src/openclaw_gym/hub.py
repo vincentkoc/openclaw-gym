@@ -28,8 +28,7 @@ def _write_task(path: Path, files: dict[str, bytes]) -> None:
     (path / "tests/test.sh").chmod(0o755)
 
 
-def _stage(output: Path, task: Path) -> TaskRef:
-    plan = Manifest.practice()
+def _stage(output: Path, task: Path, plan: Manifest) -> TaskRef:
     plan.check_inputs()
     output.mkdir(mode=0o700, parents=True)
     _write_task(output / task, {f: (PRACTICE / f).read_bytes() for f in _FILES})
@@ -38,7 +37,7 @@ def _stage(output: Path, task: Path) -> TaskRef:
 
 def export_practice(output: Path) -> TaskRef:
     """Stage a new, self-contained Harbor dataset for the Hub. No upload."""
-    task = _stage(output, _TASK)
+    task = _stage(output, _TASK, Manifest.practice())
     card = Path(__file__).with_name("hf_dataset.md")
     (output / "README.md").write_bytes(card.read_bytes())
     return task
@@ -46,8 +45,11 @@ def export_practice(output: Path) -> TaskRef:
 
 def export_space(output: Path) -> TaskRef:
     """Stage a native OpenEnv Docker Space and client. No build or upload."""
-    task = _stage(output, Path("openclaw_gym/practice"))
-    write_assets(output)
+    from openclaw_gym.space_assets.server.driver import space_plan
+
+    plan = space_plan()
+    task = _stage(output, Path("openclaw_gym/practice"), plan)
+    write_assets(output, plan)
     return task
 
 

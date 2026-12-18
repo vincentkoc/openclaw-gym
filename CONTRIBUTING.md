@@ -68,3 +68,14 @@ openenv validate runs/space --level runtime --local
 The [native check](tests/space_smoke.py) uses read-only containers with 2 CPUs and 4 GiB of memory. It checks the wrong answer, a fresh reset, disconnect cleanup, both clients and both runtime users. Expect rewards of 0 and 1. It removes each container by ID.
 
 The SDK can report successful startup even if OpenClaw cannot make its first request. Keep the graded check alongside the SDK report. OpenEnv 1.0.0 skips some unimplemented checks and reports a warning.
+
+To refresh the Space's Python pins, stage a fresh Space after editing [project.toml](src/openclaw_gym/space_assets/project.toml). Resolve both Linux targets and compare them before replacing [requirements.txt](src/openclaw_gym/space_assets/requirements.txt).
+
+```sh
+for arch in x86_64 aarch64; do
+  uv pip compile --python-version 3.12 --python-platform "$arch-unknown-linux-gnu" \
+    --only-binary :all: --no-annotate --no-header --no-emit-index-url --no-emit-find-links \
+    -o "runs/$arch.txt" runs/space/pyproject.toml
+done
+cmp runs/x86_64.txt runs/aarch64.txt
+```

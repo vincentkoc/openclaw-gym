@@ -19,7 +19,6 @@ from openenv.core.env_server import (
 from pydantic import Field, model_validator
 
 from openclaw_gym.episode import Episode
-from openclaw_gym.manifest import Manifest
 from openclaw_gym.openenv import (
     OpenClawAction,
     OpenClawEnvironment,
@@ -27,7 +26,7 @@ from openclaw_gym.openenv import (
 )
 from openclaw_gym.policy import PracticeTool, practice_action
 
-from .driver import INSTRUCTION, drive
+from .driver import INSTRUCTION, drive, space_plan
 
 
 class PracticeAction(Action):
@@ -111,7 +110,7 @@ class PracticeEnvironment(Environment[PracticeAction, PracticeObservation, State
 
 
 def create_app() -> FastAPI:
-    plan = Manifest.practice()
+    plan = space_plan()
     plan.check_inputs()
     episode = Episode(plan, plan.trial(), partial(drive, plan))
     api = create_fastapi_app(

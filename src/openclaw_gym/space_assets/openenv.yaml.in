@@ -16,10 +16,12 @@ validation:
     oracle_tolerance: 0.0
     floor_margin: 0.1
   resources:
-    cpu: 2.0
-    memory_mb: 4096
-    disk_mb: 10240
-    episode_timeout_s: 150.0
+    cpu: {task.resources.cpus}
+    memory_mb: {task.resources.memory_mb}
+    disk_mb: {task.resources.storage_mb}
+    episode_timeout_s: {limits.episode_sec}
+  task_distribution:
+    dataset_version: "{task.digest}"
   capabilities:
     verifier:
       kind: reward_channel
