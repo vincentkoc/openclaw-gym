@@ -1,11 +1,12 @@
-"""Construct a Harbor episode or run a plan serially, one private trace at a time."""
+"""Construct a practice or Harbor episode, or run a plan serially."""
 
 import asyncio
+import json
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from openclaw_gym.episode import Episode, Policy
+from openclaw_gym.episode import Decide, Episode, Outcome, Payload, Policy
 from openclaw_gym.gateway import ResponsesPolicy
 from openclaw_gym.manifest import Manifest
 from openclaw_gym.policy import practice
@@ -74,6 +75,60 @@ async def validate(
             exporter_checked=exporter_package is not None,
         )
     return status
+
+
+def demo() -> Episode:
+    """Simulate the bundled fruit task in memory, without OpenClaw or a Harbor trace."""
+    plan = Manifest.practice()
+    plan.check_inputs()
+    trial = plan.trial()
+    task = trial.task.path(None)
+    instruction = (task / "instruction.md").read_text()
+    fruit = (task / "environment/fruit.txt").read_text()
+    expected = f"{fruit.splitlines().count('pear')}\n"
+
+    async def simulate(decide: Decide) -> Outcome:
+        history: list[Payload] = [{"role": "user", "content": instruction}]
+        written = None
+        while True:
+            reply = await decide({"model": plan.model.requested, "input": history})
+            match reply["output"]:
+                case [{"type": "message"}]:
+                    return Outcome(
+                        status="graded",
+                        rewards={trial.task.reward_key: float(written == expected)},
+                        reward_valid=True,
+                    )
+                case [
+                    {
+                        "type": "function_call",
+                        "call_id": str(call_id),
+                        "name": name,
+                        "arguments": str(raw),
+                    } as call
+                ]:
+                    try:
+                        args = json.loads(raw)
+                    except json.JSONDecodeError:
+                        return Outcome(status="invalid_response")
+                case _:
+                    return Outcome(status="invalid_response")
+
+            # Tool paths are simulated names only. Never open a path from a policy.
+            match name, args:
+                case "read", {"path": "fruit.txt"}:
+                    result = fruit
+                case "write", {"path": "out/count.txt", "content": str(content)}:
+                    written = content
+                    result = "ok"
+                case _:
+                    return Outcome(status="invalid_response")
+            history.append(call)
+            history.append(
+                {"type": "function_call_output", "call_id": call_id, "output": result}
+            )
+
+    return Episode(plan, trial, simulate)
 
 
 def make(

@@ -12,8 +12,8 @@ from openclaw_gym.manifest import (
     TaskRef,
     TrialSpec,
 )
-from openclaw_gym.policy import practice
-from openclaw_gym.runner import RunResult, make, run, validate
+from openclaw_gym.policy import practice, practice_action
+from openclaw_gym.runner import RunResult, demo, make, run, validate
 from openclaw_gym.trace import Trace
 
 __all__ = [
@@ -34,8 +34,10 @@ __all__ = [
     "TaskRef",
     "Trace",
     "TrialSpec",
+    "demo",
     "make",
     "practice",
+    "practice_action",
     "run",
     "validate",
 ]

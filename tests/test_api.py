@@ -13,6 +13,53 @@ import openclaw_gym as gym
 from . import EXAMPLE
 
 
+def test_demo_uses_bundled_input_and_resets_the_simulated_file(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    env = gym.demo()
+    assert env.plan == gym.Manifest.practice()
+    task = env.trial.task.path(None)
+
+    async def play():
+        async with env:
+            request = (await env.reset()).observation
+            assert request is not None
+            assert (
+                request["input"][0]["content"] == (task / "instruction.md").read_text()
+            )
+            frame = await env.step(gym.practice(request))
+            assert frame.observation is not None
+            fruit = frame.observation["input"][-1]["output"]
+            assert fruit == (task / "environment/fruit.txt").read_text()
+            assert fruit.splitlines().count("pear") == 3
+            assert (await env.step(gym.practice_action("write", 2))).reward == 0
+            wrong = await env.step(gym.practice_action("finish"))
+            assert wrong.terminated and wrong.reward == 0
+
+            right = await env.rollout(gym.practice)
+            assert right.terminated and right.reward == 1
+            assert len(env.turns) == 3
+            with pytest.raises(ValueError, match="Harbor driver"):
+                gym.Trace.capture(env)
+            await env.reset()
+            empty = await env.step(gym.practice_action("finish"))
+            assert empty.terminated and empty.reward == 0
+
+    asyncio.run(play())
+    assert not list(tmp_path.iterdir())
+
+
+def test_demo_never_follows_a_policy_path(tmp_path):
+    destination = tmp_path / "unexpected.txt"
+    action = gym.practice_action("write", 3)
+    action["output"][0]["arguments"] = json.dumps(
+        {"path": str(destination), "content": "3\n"}
+    )
+    end = asyncio.run(gym.demo().rollout(lambda _: action))
+    assert end.truncated and end.reward is None
+    assert end.info is not None and end.info.status == "invalid_response"
+    assert not destination.exists()
+
+
 def test_installed_practice_plan_roundtrips_without_overwrite(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     plan = gym.Manifest.practice()
