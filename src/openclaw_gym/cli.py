@@ -41,6 +41,11 @@ def run_command(
             )
             for i, spec in enumerate(plan.trials, 1)
         }
+    elif plan.split == "train" and plan.model.provider == "fixture":
+        from openclaw_gym.examples import sqlite
+
+        if plan.model.requested == sqlite.MODEL and plan == sqlite.plan():
+            policies = sqlite.policy(sqlite.winners(asyncio.run(sqlite.train())))
     prepared = prepare_run(
         plan,
         package=package,
@@ -152,11 +157,15 @@ def _dispatch(args: argparse.Namespace) -> int:
             print(json.dumps({"task_digest": task.digest}))
         elif args.action == "validate":
             print(json.dumps(hub.validate_space(args.space)))
+        elif args.action == "bundle":
+            print(json.dumps(asyncio.run(hub.export_bundle(args.output))))
         else:
             source = Path(args.source)
             if args.revision is not None or not source.is_dir():
                 source = args.source
-            plan = hub.load_practice(source, args.output, revision=args.revision)
+            plan = hub.load_practice(
+                source, args.output, revision=args.revision, task_name=args.task
+            )
             print(
                 json.dumps(
                     {"manifest": plan.digest, "task_digest": plan.trial().task.digest}
@@ -242,6 +251,9 @@ def main() -> None:
     dataset = actions.add_parser(
         "dataset", help="stage a Harbor dataset without uploading"
     )
+    bundle = actions.add_parser(
+        "bundle", help="stage two training tasks, a Space and synthetic Parquet samples"
+    )
     space = actions.add_parser(
         "space", help="stage a standalone OpenEnv Docker Space and client"
     )
@@ -255,8 +267,9 @@ def main() -> None:
         "load", help="load an exact local or pinned Hub practice task"
     )
     load.add_argument("source", help="local dataset directory or Hub dataset ID")
+    load.add_argument("--task", choices=("fruit-count", "inbox"), default="fruit-count")
     load.add_argument("--revision", help="full dataset commit SHA for a Hub download")
-    for action in (dataset, space, load):
+    for action in (dataset, space, load, bundle):
         action.add_argument(
             "--output", type=Path, required=True, help="new local directory"
         )

@@ -1,6 +1,9 @@
 """Build a Hugging Face RL environment or load its pinned practice task."""
 
+import asyncio
+import json
 import re
+from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -10,13 +13,28 @@ from openclaw_gym.space_assets import write_assets
 # Harbor discovers one task.toml per direct child of tasks/. Never ship a
 # checkout, a run directory, or extra files from the local package or the Hub.
 _TASK = Path("tasks/fruit-count")
-_FILES = (
+_COMMON = (
     "task.toml",
     "instruction.md",
     "environment/Dockerfile",
-    "environment/fruit.txt",
     "tests/test.sh",
 )
+_FILES = (*_COMMON, "environment/fruit.txt")
+_INBOX_FILES = (*_COMMON, "environment/query.sql", "environment/workload.py")
+
+
+def _read_files(root: Path, names: tuple[str, ...]) -> dict[str, bytes]:
+    return {name: (root / name).read_bytes() for name in names}
+
+
+def _practice_files(name: str) -> tuple[Manifest, dict[str, bytes]]:
+    if name == "fruit-count":
+        return Manifest.practice(), _read_files(PRACTICE, _FILES)
+    if name == "inbox":
+        from openclaw_gym.examples import sqlite
+
+        return sqlite.plan(), _read_files(sqlite.TASK, _INBOX_FILES)
+    raise ValueError("expected a fruit-count or inbox practice task")
 
 
 def _write_task(path: Path, files: dict[str, bytes]) -> None:
@@ -32,7 +50,7 @@ def _write_task(path: Path, files: dict[str, bytes]) -> None:
 def _stage(output: Path, task: Path, plan: Manifest) -> TaskRef:
     plan.check_inputs()
     output.mkdir(mode=0o700, parents=True)
-    _write_task(output / task, {f: (PRACTICE / f).read_bytes() for f in _FILES})
+    _write_task(output / task, _read_files(PRACTICE, _FILES))
     return plan.trial().task
 
 
@@ -102,7 +120,7 @@ def validate_space(root: Path) -> dict[str, object]:
     }
 
 
-def _snapshot(repo_id: str, revision: str | None) -> Path:
+def _snapshot(repo_id: str, revision: str | None, paths: list[str]) -> Path:
     if not revision or not re.fullmatch("[0-9a-f]{40}", revision):
         raise ValueError("pin a Hub dataset revision to a full commit SHA")
     try:
@@ -117,36 +135,38 @@ def _snapshot(repo_id: str, revision: str | None) -> Path:
             repo_id=repo_id,
             repo_type="dataset",
             revision=revision,
-            allow_patterns=[f"{_TASK}/{name}" for name in _FILES],
+            allow_patterns=paths,
         )
     )
 
 
 def load_practice(
-    source: Path | str, output: Path, *, revision: str | None = None
+    source: Path | str,
+    output: Path,
+    *,
+    revision: str | None = None,
+    task_name: str = "fruit-count",
 ) -> Manifest:
     """Use a local dataset Path or a Hub repo ID at an immutable revision.
 
-    Only the bundled practice task may cross this boundary. The installed
+    Only the bundled practice tasks may cross this boundary. The installed
     package supplies all model, budget and split fields.
     """
+    plan, files = _practice_files(task_name)
+    task_path = Path("tasks") / task_name
     if isinstance(source, Path):
         if revision is not None:
             raise ValueError("revision applies only to a Hub repo ID")
         root = source
     else:
-        root = _snapshot(source, revision)
+        root = _snapshot(source, revision, [f"{task_path}/{name}" for name in files])
 
-    plan = Manifest.practice()
     spec = plan.trial()
     # Materialize ordinary files for Harbor's tar upload, even when the Hub
     # cache uses symlinks. Check bytes before parsing any downloaded config.
-    files = {}
-    for name in _FILES:
-        content = (root / _TASK / name).read_bytes()
-        if content != (PRACTICE / name).read_bytes():
+    for name, expected in files.items():
+        if (root / task_path / name).read_bytes() != expected:
             raise ValueError(f"unexpected practice task contents in {name}")
-        files[name] = content
 
     output.mkdir(mode=0o700, parents=True)
     destination = output / "tasks" / spec.task.name
@@ -157,3 +177,69 @@ def load_practice(
     loaded = plan.with_trials(TrialSpec(id=spec.id, task=task))
     loaded.save(output / "practice.json", indent=2)
     return loaded
+
+
+async def export_bundle(output: Path) -> dict[str, int]:
+    """Stage three Hub repositories from installed examples. Never read run logs."""
+    try:
+        from openclaw_gym.huggingface import save_inbox_samples
+    except ModuleNotFoundError as exc:
+        if exc.name != "datasets":
+            raise
+        raise ValueError(
+            "install openclaw-gym[huggingface] to stage a bundle"
+        ) from None
+
+    tasks = await asyncio.to_thread(_stage_environments, output)
+    episodes, rows = await save_inbox_samples(output / "transitions")
+    return {"tasks": tasks, "episodes": episodes, "transitions": rows}
+
+
+def _stage_environments(output: Path) -> int:
+    from harbor.models.registry import DatasetSpec, RegistryTaskId
+    from harbor.models.task.task import Task
+
+    output.mkdir(mode=0o700, parents=True)
+    environment = output / "environment"
+    tasks = []
+    for name in ("fruit-count", "inbox"):
+        plan, files = _practice_files(name)
+        path = Path("tasks") / name
+        _write_task(environment / path, files)
+        plan.trial().task.verify(Task(environment / path))
+        tasks.append(RegistryTaskId(name=name, path=path))
+    dataset = DatasetSpec(
+        name="openclaw-gym",
+        version=version("openclaw-gym"),
+        description="OpenClaw file and SQLite training tasks",
+        tasks=tasks,
+    )
+    (environment / "registry.json").write_text(
+        json.dumps([dataset.model_dump(mode="json", exclude_none=True)], indent=2)
+        + "\n"
+    )
+    (environment / "README.md").write_text(f"""---
+pretty_name: OpenClaw Gym training tasks
+tags: [rl-environment, harbor, openenv]
+---
+
+# OpenClaw Gym training tasks
+
+Count pears in a file or speed up an inbox query. Both tasks run locally with
+Harbor. Fruit count scores the exact answer. Inbox scores the fraction of
+SQLite steps saved while preserving all 20 results.
+
+Use `openclaw-gym@{dataset.version}` with Harbor's `--dataset` and the dataset
+Git URL with `--repo`. OpenEnv can discover both task directories with
+`openenv.harbor.tasks.resolve_task_dirs`. Supply your own solver.
+
+From a local snapshot, use OpenClaw Gym to load either `inbox` or `fruit-count`.
+
+```sh
+openclaw-gym hf load . --task inbox --output ../inbox
+openclaw-gym validate ../inbox/practice.json --tasks-dir ../inbox/tasks
+harbor datasets list --registry-path registry.json
+```
+""")
+    export_space(output / "space")
+    return len(tasks)
