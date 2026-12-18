@@ -86,6 +86,25 @@ def demo() -> Episode:
     instruction = (task / "instruction.md").read_text()
     fruit = (task / "environment/fruit.txt").read_text()
     expected = f"{fruit.splitlines().count('pear')}\n"
+    return _file_episode(
+        plan,
+        instruction,
+        "fruit.txt",
+        fruit,
+        "out/count.txt",
+        lambda written: {trial.task.reward_key: float(written == expected)},
+    )
+
+
+def _file_episode(
+    plan: Manifest,
+    instruction: str,
+    source: str,
+    contents: str,
+    destination: str,
+    grade: Callable[[str | None], dict[str, float]],
+) -> Episode:
+    """Give an offline policy one readable input and one in-memory output."""
 
     async def simulate(decide: Decide) -> Outcome:
         history: list[Payload] = [{"role": "user", "content": instruction}]
@@ -96,7 +115,7 @@ def demo() -> Episode:
                 case [{"type": "message"}]:
                     return Outcome(
                         status="graded",
-                        rewards={trial.task.reward_key: float(written == expected)},
+                        rewards=await asyncio.to_thread(grade, written),
                         reward_valid=True,
                     )
                 case [
@@ -116,9 +135,11 @@ def demo() -> Episode:
 
             # Tool paths are simulated names only. Never open a path from a policy.
             match name, args:
-                case "read", {"path": "fruit.txt"}:
-                    result = fruit
-                case "write", {"path": "out/count.txt", "content": str(content)}:
+                case "read", {"path": path} if path == source:
+                    result = contents
+                case "write", {"path": path, "content": str(content)} if (
+                    path == destination
+                ):
                     written = content
                     result = "ok"
                 case _:
@@ -128,7 +149,7 @@ def demo() -> Episode:
                 {"type": "function_call_output", "call_id": call_id, "output": result}
             )
 
-    return Episode(plan, trial, simulate)
+    return Episode(plan, plan.trial(), simulate)
 
 
 def make(

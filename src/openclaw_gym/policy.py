@@ -130,9 +130,15 @@ def practice_action(name: PracticeTool, count: int | None = None) -> Payload:
         args = {"path": "fruit.txt"}
     elif name == "write" and count is not None:
         args = {"path": "out/count.txt", "content": f"{count}\n"}
-    elif name != "finish":
+    elif name == "finish":
+        args = {}
+    else:
         raise ValueError("expected read, write with a count, or finish")
+    return _file_action(PRACTICE_MODEL, name, args)
 
+
+def _file_action(model: str, name: PracticeTool, args: Payload) -> Payload:
+    """One Responses tool call or a final assistant message for the file examples."""
     item: Payload
     if name == "finish":
         item = {
@@ -153,6 +159,6 @@ def practice_action(name: PracticeTool, count: int | None = None) -> Payload:
         "id": f"resp_{name}",
         "object": "response",
         "status": "completed",
-        "model": PRACTICE_MODEL,
+        "model": model,
         "output": [dict(item, status="completed")],
     }
