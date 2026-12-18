@@ -112,6 +112,48 @@ def test_training_consumers_cannot_rewrite_the_next_row_or_replayed_grade():
     assert list(trace.replay())[-1].reward == 0
 
 
+@pytest.mark.parametrize("fault", ["duplicate", "reasoning", "cache"])
+def test_old_conflicting_receipts_replay_but_never_enter_training(tmp_path, fault):
+    from openclaw_gym.huggingface import as_dataset
+
+    data = example().model_dump(mode="json")
+    first, second = [turn["response"] for turn in data["turns"]]
+    for response in (first, second):
+        response["usage"] = {"input_tokens": 20, "output_tokens": 3}
+    clean = Trace.model_validate_json(json.dumps(data))
+    assert len(list(clean.transitions())) == 2
+    if fault == "duplicate":
+        second["id"] = first["id"]
+    elif fault == "reasoning":
+        second["usage"]["output_tokens_details"] = {"reasoning_tokens": 4}
+    else:
+        second["usage"]["input_tokens_details"] = {"cached_tokens": True}
+
+    trace = Trace.model_validate_json(json.dumps(data))
+    assert list(trace.replay())[-1].terminated
+    path = tmp_path / "rows.jsonl"
+    with pytest.raises(ValueError, match="duplicate|usage"):
+        trace.export(path)
+    assert not path.exists()
+    with pytest.raises(ValueError, match="duplicate|usage"):
+        as_dataset([clean, trace])
+
+
+def test_export_rechecks_mutable_gateway_payloads_before_yielding():
+    data = example().model_dump(mode="json")
+    data["gateway_receipts"] = True
+    for turn in data["turns"]:
+        turn["response"].update(
+            service_tier="default", usage={"input_tokens": 20, "output_tokens": 3}
+        )
+    trace = Trace.model_validate_json(json.dumps(data))
+    response = trace.turns[1].response
+    assert response is not None
+    response["id"] = "resp_test"
+    with pytest.raises(ValueError, match="duplicate"):
+        next(trace.transitions())
+
+
 def test_grade_without_a_decision_stays_replayable_and_unscored(tmp_path):
     class Empty(HarborDriver):
         async def __call__(self, decide):

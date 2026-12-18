@@ -193,6 +193,8 @@ Replay reports four frames. The script saves `0001.json` and `0002.json` plus th
 
 To export an existing trace without another run, use `openclaw-gym export TRACE --output rows.jsonl`.
 
+Gym checks each graded episode for duplicate response IDs and inconsistent token counts before exporting any rows. You can replay an older Prime trace with conflicting receipts to investigate it. Both JSONL and Hugging Face exports reject it. Local policies can still omit provider accounting.
+
 - `gym.run` runs trials in order. `result.trace_paths` lists the saved files. `result.traces()` loads one at a time.
 - Check `result.ok`. A truncation or uncertain cleanup makes it false. Gym stops on policy failure, uncertain cleanup or a truncated custom policy. The practice policy can continue after other truncations.
 - Cancellation waits for the driver and saves the available outcome. The Python caller owns logs and signals. The CLI writes `runner.log` and [reports an exit code](evaluation.md#read-the-result).
