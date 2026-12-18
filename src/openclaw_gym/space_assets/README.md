@@ -17,7 +17,7 @@ This OpenEnv practice environment gives you three actions. Read the fruit list, 
 
 ## Run locally
 
-Use Python 3.12 and Docker. Build the image once. The build downloads the pinned OpenClaw package and checks its SHA-256 against `openclaw_gym/practice.json`. It runs OpenClaw's postinstall offline before the image becomes read-only. Episodes use a local policy and need no API key.
+Use Python 3.12 and Docker. The build installs the versions in `requirements.txt`, checks the OpenClaw package against the SHA-256 in `openclaw_gym/practice.json` and runs its postinstall offline. Episodes need no API key. Each has a 150-second deadline, including grading.
 
 ```sh
 python -m pip install openenv==1.0.0

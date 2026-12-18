@@ -7,6 +7,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from harbor.models.task.task import Task
+
 from openclaw_gym._native import run_native, stop_child
 from openclaw_gym.episode import Decide, Outcome
 from openclaw_gym.manifest import PRACTICE, Manifest
@@ -18,6 +20,16 @@ WORKSPACE = Path("/app")
 PACKAGE = Path("/opt/native/node_modules/openclaw")
 REWARD = Path("/logs/verifier/reward.txt")
 INSTRUCTION = (PRACTICE / "instruction.md").read_text()
+VERIFIER_SECONDS = int(Task(PRACTICE).config.verifier.timeout_sec)
+
+
+def space_plan() -> Manifest:
+    """Bound a single already-built Space episode to agent and verifier time."""
+    plan = Manifest.practice()
+    limits = plan.limits.model_copy(
+        update={"episode_sec": plan.limits.agent_sec + VERIFIER_SECONDS}
+    )
+    return plan.model_copy(update={"limits": limits})
 
 
 async def grade() -> Outcome:
@@ -29,7 +41,7 @@ async def grade() -> Outcome:
         start_new_session=True,
     )
     try:
-        async with asyncio.timeout(30):
+        async with asyncio.timeout(VERIFIER_SECONDS):
             status = await verifier.wait()
     finally:
         await stop_child(verifier)

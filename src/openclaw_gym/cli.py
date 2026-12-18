@@ -138,7 +138,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         _demo(args.count)
         return 0
     if args.command == "hf":
-        from openclaw_gym.hub import export_practice, export_space, load_practice
+        from openclaw_gym import hub
 
         if args.action == "play":
             try:
@@ -147,14 +147,16 @@ def _dispatch(args: argparse.Namespace) -> int:
                 raise ValueError(f"OpenEnv practice failed: {exc}") from exc
             print(json.dumps({"status": "graded", "reward": reward}))
         elif args.action in ("dataset", "space"):
-            export = export_space if args.action == "space" else export_practice
+            export = hub.export_space if args.action == "space" else hub.export_practice
             task = export(args.output)
             print(json.dumps({"task_digest": task.digest}))
+        elif args.action == "validate":
+            print(json.dumps(hub.validate_space(args.space)))
         else:
             source = Path(args.source)
             if args.revision is not None or not source.is_dir():
                 source = args.source
-            plan = load_practice(source, args.output, revision=args.revision)
+            plan = hub.load_practice(source, args.output, revision=args.revision)
             print(
                 json.dumps(
                     {"manifest": plan.digest, "task_digest": plan.trial().task.digest}
@@ -234,7 +236,7 @@ def main() -> None:
         "--output", type=Path, help="new directory for the private Harbor run"
     )
     hf = commands.add_parser(
-        "hf", help="stage, load or play a Hugging Face practice environment"
+        "hf", help="stage, validate, load or play a Hugging Face practice environment"
     )
     actions = hf.add_subparsers(dest="action", required=True)
     dataset = actions.add_parser(
@@ -243,6 +245,9 @@ def main() -> None:
     space = actions.add_parser(
         "space", help="stage a standalone OpenEnv Docker Space and client"
     )
+    actions.add_parser(
+        "validate", help="check a freshly staged practice Space offline"
+    ).add_argument("space", type=Path, help="directory created by hf space")
     add_play_arguments(
         actions.add_parser("play", help="play a running local or public practice Space")
     )

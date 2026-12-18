@@ -4,6 +4,7 @@ import asyncio
 import json
 import subprocess
 import sys
+import tomllib
 
 import pytest
 from harbor.models.job.config import DatasetConfig
@@ -12,7 +13,7 @@ from huggingface_hub import DatasetCard
 from openenv.harbor.tasks import resolve_task_dirs
 
 import openclaw_gym as gym
-from openclaw_gym.hub import export_practice, load_practice
+from openclaw_gym.hub import export_practice, export_space, load_practice
 
 TASK = "tasks/fruit-count"
 FILES = {
@@ -147,8 +148,6 @@ def test_space_cli_stages_a_complete_native_package(tmp_path):
     from openenv.validation.parsers.openenv_yaml import OpenEnvYamlParser
     from openenv.validation.runtime.contracts import load_runtime_plan
 
-    from openclaw_gym.hub import export_space
-
     space = tmp_path / "space"
     result = subprocess.run(
         [sys.executable, "-m", "openclaw_gym", "hf", "space", "--output", "space"],
@@ -159,7 +158,8 @@ def test_space_cli_stages_a_complete_native_package(tmp_path):
     )
     task = gym.Manifest.practice().trial().task
     assert json.loads(result.stdout) == {"task_digest": task.digest}
-    task.verify(Task(space / "openclaw_gym/practice"))
+    practice = Task(space / "openclaw_gym/practice")
+    task.verify(practice)
     with pytest.raises(FileExistsError):
         export_space(space)
 
@@ -171,9 +171,22 @@ def test_space_cli_stages_a_complete_native_package(tmp_path):
     assert spec.resources.cpu == task.resources.cpus
     assert spec.resources.memory_mb == task.resources.memory_mb
     assert spec.resources.disk_mb == task.resources.storage_mb
-    assert [
-        a["operation"] for a in load_runtime_plan(space, spec.execution).actions
-    ] == ["read", "write", "finish"]
+    assert practice.config.agent.timeout_sec is not None
+    assert spec.resources.episode_timeout_s == (
+        practice.config.agent.timeout_sec + practice.config.verifier.timeout_sec
+    )
+    staged = gym.Manifest.load(space / "openclaw_gym/practice.json")
+    assert staged.limits.episode_sec == spec.resources.episode_timeout_s
+    assert staged.split == "train" and staged.trial().task == task
+    assert (
+        spec.task_distribution and spec.task_distribution.dataset_version == task.digest
+    )
+    fruit = (space / "openclaw_gym/practice/environment/fruit.txt").read_text()
+    assert load_runtime_plan(space, spec.execution).actions == [
+        {"operation": "read"},
+        {"operation": "write", "count": fruit.splitlines().count("pear")},
+        {"operation": "finish"},
+    ]
     paths = {p.relative_to(space).as_posix() for p in space.rglob("*") if p.is_file()}
     assert {
         "Dockerfile",
@@ -185,3 +198,87 @@ def test_space_cli_stages_a_complete_native_package(tmp_path):
     assert not any(
         "parity" in p or "native_task" in p or p.endswith(".jsonl") for p in paths
     )
+
+
+def test_space_pins_the_python_environment_used_by_the_build(tmp_path):
+    from packaging.requirements import Requirement
+    from packaging.version import Version
+
+    space = tmp_path / "space"
+    export_space(space)
+    project = tomllib.loads((space / "pyproject.toml").read_text())
+    versions = {}
+    for line in (space / "requirements.txt").read_text().splitlines():
+        name, version = line.split("==")
+        assert name not in versions
+        versions[name] = Version(version)
+    for dependency in project["project"]["dependencies"]:
+        required = Requirement(dependency)
+        assert versions[required.name] in required.specifier
+    dockerfile = (space / "Dockerfile").read_text()
+    assert "--no-deps -r requirements.txt" in dockerfile
+    assert "python -m pip check" in dockerfile
+
+
+def test_space_validation_reports_the_real_sdk_verdict_without_building(tmp_path):
+    from openenv.validation.runner import run_validation
+    from openenv.validation.types import CheckStatus, Level
+
+    space = tmp_path / "space"
+    task = export_space(space)
+    report = run_validation(space, max_level=Level.STATIC, skip_build=True)
+    result = subprocess.run(
+        [sys.executable, "-m", "openclaw_gym", "hf", "validate", "space"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        timeout=30,
+    )
+    assert json.loads(result.stdout) == {
+        "source_digest": report.source_digest,
+        "task_digest": task.digest,
+        "sdk_verdict": report.verdict.value,
+        "sdk_skipped": [
+            r.check_id for r in report.results if r.status == CheckStatus.SKIP
+        ],
+        "image_checked": False,
+    }
+
+
+@pytest.mark.parametrize(
+    ("name", "before", "after"),
+    [
+        ("openenv.yaml", "cpu: 2.0", "cpu: 1.0"),
+        ("openenv.yaml", "episode_timeout_s: 150", "episode_timeout_s: 60"),
+        ("openenv.yaml", "sha256:", "other:"),
+        ("openclaw_gym/practice.json", '"train"', '"evaluation"'),
+        ("openclaw_gym/practice/environment/fruit.txt", "pear", "apple"),
+        ("validation/runtime.json", '"count": 3', '"count": 0'),
+        ("pyproject.toml", "openenv==", "openenv>="),
+        ("requirements.txt", "openenv==", "openenv>="),
+        ("server/app.py", "import argparse", "raise RuntimeError('do not run')"),
+    ],
+)
+def test_space_validation_rejects_source_changes(tmp_path, name, before, after):
+    from openclaw_gym.hub import validate_space
+
+    space = tmp_path / "space"
+    export_space(space)
+    path = space / name
+    original = path.read_text()
+    assert before in original
+    path.write_text(original.replace(before, after))
+    with pytest.raises(ValueError, match="OpenEnv validation failed|hf space"):
+        validate_space(space)
+
+
+def test_space_validation_surfaces_sdk_errors(tmp_path):
+    from openclaw_gym.hub import validate_space
+
+    with pytest.raises(ValueError, match="openenv.yaml"):
+        validate_space(tmp_path)
+    space = tmp_path / "space"
+    export_space(space)
+    (space / "openenv.yaml").write_text("validation: [")
+    with pytest.raises(ValueError, match="static.manifest"):
+        validate_space(space)

@@ -46,6 +46,9 @@ def worker(image, *, user=None):
         assert limits["NanoCpus"] == 2_000_000_000 and limits["Memory"] == 4096 << 20
         assert limits["ReadonlyRootfs"]
         assert record["Config"]["User"] == (user or "1000:1000")
+        labels = record["Config"]["Labels"]
+        for field in ("title", "description", "source", "version"):
+            assert labels[f"org.opencontainers.image.{field}"]
         assert not (limits["Privileged"] or limits["Devices"] or limits["PidMode"])
         assert all(m["Type"] == "tmpfs" for m in record["Mounts"])
         (binding,) = record["NetworkSettings"]["Ports"]["8000/tcp"]

@@ -13,15 +13,22 @@ RUN set -eu; \
 RUN --network=none cd node_modules/openclaw && node scripts/postinstall-bundled-plugins.mjs
 
 FROM python:3.12-slim-bookworm
+LABEL org.opencontainers.image.title="OpenClaw fruit count" \
+      org.opencontainers.image.description="OpenClaw Gym practice environment for OpenEnv" \
+      org.opencontainers.image.source="https://github.com/vincentkoc/openclaw-gym" \
+      org.opencontainers.image.version="0.1.0"
 RUN apt-get update && apt-get install -y --no-install-recommends diffutils libatomic1 libstdc++6 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=native /usr/local/bin/node /usr/local/bin/node
 COPY --from=native /opt/native/node_modules /opt/native/node_modules
 WORKDIR /opt/gym
+COPY requirements.txt .
+RUN python -m pip install --no-cache-dir --only-binary=:all: --no-deps -r requirements.txt
 COPY __init__.py client.py pyproject.toml ./
 COPY server server
 COPY openclaw_gym openclaw_gym
-RUN python -m pip install --no-cache-dir . \
+RUN python -m pip install --no-cache-dir --no-deps . \
+    && python -m pip check \
     && useradd --no-create-home --uid 1000 worker \
     && useradd --no-create-home --no-log-init --uid 65532 validator \
     && ln -s /tmp/openclaw-practice/app /app \
