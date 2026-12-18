@@ -8,9 +8,9 @@ Train [OpenClaw](https://github.com/openclaw/openclaw) agents in Python and scor
 
 **English** · [简体中文](docs/i18n/README.zh-CN.md) · [日本語](docs/i18n/README.ja.md) · [한국어](docs/i18n/README.ko.md) · [Español](docs/i18n/README.es.md) · [Français](docs/i18n/README.fr.md) · [Deutsch](docs/i18n/README.de.md) · [Русский](docs/i18n/README.ru.md)
 
-OpenClaw Gym is a reinforcement learning environment. Your policy picks the next tool call. A grader checks the result.
+OpenClaw Gym is a reinforcement learning environment for agents that use tools. Each attempt at a task is an episode. At each step, your policy decides what to do next based on the task and the results of previous tool calls. When the agent finishes, a grader checks what changed in the workspace and returns a reward.
 
-**50,000 messages. One index.** Which index would you add to fetch the 20 newest unread messages in a mailbox? The best index for a sender search can score zero here.
+You can start with a Python function and simulated tools, then run the same policy with OpenClaw in a container. Inspect the saved trace to see which files the agent read, what it wrote, and how the grader scored the result.
 
 ## Try it without Docker
 
@@ -22,6 +22,10 @@ python3 -m venv .venv
 python -m pip install .
 openclaw-gym demo sqlite
 ```
+
+## Example: choosing a SQLite index
+
+**50,000 messages. One index.** Which index would you add to fetch the 20 newest unread messages in a mailbox? The best index for a sender search can score zero here.
 
 The [trainer](src/openclaw_gym/examples/sqlite.py) tries five indexes for two kinds of searches: by mailbox and by sender. After 20 episodes, it keeps the index with the highest average reward for each search. The agent then reads [the query](src/openclaw_gym/examples/inbox/environment/query.sql) and writes a migration for a fresh inbox.
 
@@ -39,30 +43,6 @@ write out/index.sql
 ```
 
 Gym simulates file access, but [SQLite runs the query](src/openclaw_gym/examples/inbox/environment/workload.py) before and after indexing. The reward is the fraction of query steps saved, provided the same 20 rows come back in the same order. Step counts vary by SQLite version and exclude index creation.
-
-## Try the wrong index
-
-Run the mailbox query with the sender index, then with the date alone, then with the index the policy learned to use.
-
-```python
-import asyncio
-from openclaw_gym.examples import sqlite
-
-best = sqlite.winners(asyncio.run(sqlite.train()))
-for index in (best["sender"], "received_at", best["mailbox"]):
-    env = sqlite.episode("mailbox")
-    agent = sqlite.policy({"mailbox": index})
-    result = asyncio.run(env.rollout(agent))
-    print(f"{index:<25} {result.reward:.4f}")
-```
-
-```text
-sender_id, received_at    0.0000
-received_at               0.9419
-mailbox_id, received_at   0.9977
-```
-
-The last index lets SQLite scan just one mailbox, newest first, and stop after 20 matches.
 
 ## Run it with OpenClaw
 

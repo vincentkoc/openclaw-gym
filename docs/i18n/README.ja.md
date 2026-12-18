@@ -8,9 +8,9 @@ Python で [OpenClaw](https://github.com/openclaw/openclaw) エージェント�
 
 [English](../../README.md) · [简体中文](README.zh-CN.md) · **日本語** · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Русский](README.ru.md)
 
-OpenClaw Gym は強化学習環境です。次にどのツールを呼び出すかは方策が決め、採点プログラムが実行結果を検証します。
+OpenClaw Gym は、ツールを使うエージェントのための強化学習環境です。タスクに 1 回取り組むことを 1 エピソードと呼びます。各ステップで、方策はタスクの内容とそれまでのツールの実行結果をもとに、次の行動を決めます。エージェントが作業を終えると、採点プログラムが作業領域の変更を確認し、報酬を返します。
 
-**メールは 5 万件。作れるインデックスは 1 つだけ。** あるメールボックスの未読メールを新しい順に 20 件取得するには、どんなインデックスを作りますか？ 送信者別の検索で最適なインデックスでも、ここでは 0 点になることがあります。
+まずは Python 関数で方策を書き、模擬ツールで試してみましょう。その後、コンテナ内の OpenClaw で同じ方策を実行できます。保存したトレースを調べると、エージェントがどのファイルを読み、何を書き込み、どんな評価を受けたかを確認できます。
 
 ## Docker なしで試す
 
@@ -22,6 +22,10 @@ python3 -m venv .venv
 python -m pip install .
 openclaw-gym demo sqlite
 ```
+
+## 例：SQLite のインデックスを選ぶ
+
+**メールは 5 万件。作れるインデックスは 1 つだけ。** あるメールボックスの未読メールを新しい順に 20 件取得するには、どんなインデックスを作りますか？ 送信者別の検索で最適なインデックスでも、ここでは 0 点になることがあります。
 
 [訓練プログラム](../../src/openclaw_gym/examples/sqlite.py)は、メールボックス別と送信者別の 2 種類の検索で 5 つのインデックスを試します。20 エピソードを終えたら、検索の種類ごとに平均報酬が最も高いものを選びます。次に、エージェントが [SQL クエリ](../../src/openclaw_gym/examples/inbox/environment/query.sql)を読み、新しい受信トレイ用のマイグレーションを作成します。
 
@@ -39,30 +43,6 @@ write out/index.sql
 ```
 
 Gym はファイル操作を模擬しますが、インデックス作成の前後に [SQLite が実際にクエリを実行します](../../src/openclaw_gym/examples/inbox/environment/workload.py)。同じ 20 行が同じ順序で返った場合に限り、クエリの実行ステップ数を削減できた割合が報酬になります。ステップ数は SQLite のバージョンによって異なり、インデックスの作成処理は含みません。
-
-## 不適切なインデックスを試す
-
-メールボックス別の検索で、送信者用のインデックス、日付だけのインデックス、学習した方策が選んだインデックスの順に試します。
-
-```python
-import asyncio
-from openclaw_gym.examples import sqlite
-
-best = sqlite.winners(asyncio.run(sqlite.train()))
-for index in (best["sender"], "received_at", best["mailbox"]):
-    env = sqlite.episode("mailbox")
-    agent = sqlite.policy({"mailbox": index})
-    result = asyncio.run(env.rollout(agent))
-    print(f"{index:<25} {result.reward:.4f}")
-```
-
-```text
-sender_id, received_at    0.0000
-received_at               0.9419
-mailbox_id, received_at   0.9977
-```
-
-最後のインデックスを使うと、SQLite は対象のメールボックスだけを新しい順に走査し、20 件見つかった時点で処理を終えられます。
 
 ## OpenClaw で実行する
 

@@ -8,9 +8,9 @@
 
 [English](../../README.md) · **简体中文** · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Русский](README.ru.md)
 
-OpenClaw Gym 是一个强化学习环境。你的策略决定下一步调用哪个工具，评分器则检查执行结果。
+OpenClaw Gym 是一个面向工具调用型智能体的强化学习环境。智能体每尝试完成一次任务，就是一个回合。在每一步中，策略会根据任务要求和之前调用工具的结果，决定下一步做什么。智能体完成任务后，评分器会检查工作区里的实际变化并给出奖励。
 
-**5 万封邮件，只能建一个索引。** 要找出某个邮箱里最新的 20 封未读邮件，你会建什么索引？按发件人查询时表现最好的索引，在这里可能得零分。
+你可以先用 Python 函数编写策略，配合模拟工具试跑，再在容器中用 OpenClaw 运行同一策略。查看保存的运行轨迹，就能看到智能体读取了哪些文件、写入了什么内容，以及评分器给出的分数。
 
 ## 不用 Docker，先试一试
 
@@ -22,6 +22,10 @@ python3 -m venv .venv
 python -m pip install .
 openclaw-gym demo sqlite
 ```
+
+## 示例：选择 SQLite 索引
+
+**5 万封邮件，只能建一个索引。** 要找出某个邮箱里最新的 20 封未读邮件，你会建什么索引？按发件人查询时表现最好的索引，在这里可能得零分。
 
 [训练程序](../../src/openclaw_gym/examples/sqlite.py)分别针对按邮箱和按发件人查询的场景测试五种索引。经过 20 轮训练后，它为每种查询保留平均奖励最高的索引。随后，智能体读取 [SQL 查询](../../src/openclaw_gym/examples/inbox/environment/query.sql)，为新的收件箱编写数据库迁移脚本。
 
@@ -39,30 +43,6 @@ write out/index.sql
 ```
 
 Gym 模拟文件读写，但建立索引前后，[SQLite 都会实际执行查询](../../src/openclaw_gym/examples/inbox/environment/workload.py)。只有返回的 20 行数据及其顺序都不变，才能按节省的查询步数占原步数的比例获得奖励。步数因 SQLite 版本而异，不计入创建索引的开销。
-
-## 试试选错索引会怎样
-
-对同一个按邮箱查询的任务，先用发件人索引，再用仅包含日期的索引，最后用策略学会选择的索引。
-
-```python
-import asyncio
-from openclaw_gym.examples import sqlite
-
-best = sqlite.winners(asyncio.run(sqlite.train()))
-for index in (best["sender"], "received_at", best["mailbox"]):
-    env = sqlite.episode("mailbox")
-    agent = sqlite.policy({"mailbox": index})
-    result = asyncio.run(env.rollout(agent))
-    print(f"{index:<25} {result.reward:.4f}")
-```
-
-```text
-sender_id, received_at    0.0000
-received_at               0.9419
-mailbox_id, received_at   0.9977
-```
-
-最后一个索引让 SQLite 只需按时间从新到旧扫描一个邮箱，找到 20 条匹配记录即可停止。
 
 ## 使用 OpenClaw 运行
 
