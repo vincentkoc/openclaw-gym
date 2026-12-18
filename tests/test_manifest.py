@@ -72,6 +72,21 @@ def test_duplicate_id_and_benchmark_training_rejected():
         Manifest.model_validate_json(json.dumps(data))
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "shellbench/example",
+        "parsewave/e4ecde-t2-browser-form-fix",
+        "computer-use/denver-reimbursement-pack",
+    ],
+)
+def test_public_shellbench_native_names_cannot_bypass_training_guard(name):
+    data = json.loads(EXAMPLE.read_text())
+    data["trials"][0]["task"].update(name=name, source="local")
+    with pytest.raises(ValidationError, match="evaluation only"):
+        Manifest.model_validate_json(json.dumps(data))
+
+
 def test_checks_task_resources_and_verifier_bytes(tmp_path):
     data = json.loads(EXAMPLE.read_text())
     task = data["trials"][0]["task"]

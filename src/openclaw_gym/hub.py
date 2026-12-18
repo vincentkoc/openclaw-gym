@@ -129,7 +129,9 @@ def validate_space(root: Path) -> dict[str, object]:
     }
 
 
-def _snapshot(repo_id: str, revision: str | None, paths: list[str]) -> Path:
+def _snapshot(
+    repo_id: str, revision: str | None, paths: list[str], *, anonymous: bool = False
+) -> Path:
     if not revision or not re.fullmatch("[0-9a-f]{40}", revision):
         raise ValueError("pin a Hub dataset revision to a full commit SHA")
     try:
@@ -145,6 +147,7 @@ def _snapshot(repo_id: str, revision: str | None, paths: list[str]) -> Path:
             repo_type="dataset",
             revision=revision,
             allow_patterns=paths,
+            token=False if anonymous else None,
         )
     )
 

@@ -100,6 +100,7 @@ def test_hub_download_requires_a_commit_and_selects_only_task_files(
     assert plan.split == "train"
     (call,) = calls
     assert call["repo_id"] == "example/fruit"
+    assert call.get("token") is None
     assert call["repo_type"] == "dataset" and call["revision"] == "a" * 40
     assert set(call["allow_patterns"]) == {f"{TASK}/{name}" for name in FILES}
 

@@ -54,7 +54,7 @@ openclaw-gym demo sqlite --package openclaw-2026.11.5.tgz --output runs/inbox
 openclaw-gym replay runs/inbox/0001.json
 ```
 
-**Keep traces private.** [Inspect each decision](docs/training.md#collect-and-replay-runs) or [write your own policy](docs/training.md#supply-a-policy). Use [benchmark runs](docs/evaluation.md) only for evaluation, never for training.
+**Keep traces private.** [Inspect each decision](docs/training.md#collect-and-replay-runs) or [write your own policy](docs/training.md#supply-a-policy). Use [public ShellBench tasks](docs/evaluation.md#try-a-public-shellbench-task) and [other benchmarks](docs/evaluation.md) only for evaluation, never for training.
 
 [Gymnasium](docs/training.md#gymnasium) · [Hugging Face Datasets](docs/training.md#hugging-face-datasets) · [OpenEnv Space](docs/training.md#build-an-openenv-space) · [Prime Intellect](integrations/prime/README.md) · [Examples](examples) · [Contributing](CONTRIBUTING.md)
 
