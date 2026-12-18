@@ -47,6 +47,20 @@ for trace in result.traces():
     print(trace.final.reward, trace.outcome.status)
 ```
 
+## Tune how much OpenClaw reads
+
+How many lines of a build log should the agent read to find the first failing test? A short read keeps the next request small. If it misses the failure, the agent needs another turn.
+
+[Install the pinned OpenClaw package](../CONTRIBUTING.md#check-the-native-bridge) on an isolated worker, then run the [experiment](../tests/native_read_limit.py).
+
+```sh
+python tests/native_read_limit.py "$GYM_PREFIX/node_modules/openclaw"
+```
+
+The script runs 14 local episodes without a model or Docker. It tries 4, 16 and 64 lines and the default read on two synthetic logs. It picks the setting with the fewest total request bytes, then compares it with the default on three new logs. Every run must write the correct test name.
+
+In one run, 16 lines won. Across the three new logs, OpenClaw sent 251,846 bytes instead of 281,173. The failure 39 lines into the last search needed a second read, so that case alone grew by 25%. These totals include repeated history. Measuring billed tokens would require actual provider usage.
+
 ## Supply a policy
 
 For a minimal tool example, `openclaw-gym demo` counts pears in a file. Try `openclaw-gym demo --count 0` to write the wrong answer. Here's how to change the write action in Python.
