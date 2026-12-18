@@ -1,64 +1,71 @@
 # OpenClaw Gym
 
-OpenClaw Gym is a Python environment for reinforcement learning with [OpenClaw](https://github.com/openclaw/openclaw) agents. Your policy chooses each action. A grader scores the result.
+OpenClaw Gym is a Python environment for reinforcement learning with [OpenClaw](https://github.com/openclaw/openclaw). Your policy chooses the next tool call. A grader checks what the agent actually changed.
 
-**How many pears are in `fruit.txt`?** The agent must write the answer to `out/count.txt`. A correct chat reply earns zero if the file is missing.
+**Your inbox has 50,000 messages and room for one index.** How would you fetch the 20 newest unread messages in a mailbox? An index that works well for a sender search can earn zero here.
 
 ## Try it without Docker
 
-Use Python 3.12+ from the repository root. Already installed? Run the last command anywhere.
+From the repository root, use Python 3.12 or newer. No model or API key needed.
 
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install .
-openclaw-gym demo
+openclaw-gym demo sqlite
+```
+
+The [trainer](src/openclaw_gym/examples/sqlite.py) tries five indexes on two kinds of searches. After 20 episodes, it keeps the index with the highest average reward for each search. The agent then reads [the query](src/openclaw_gym/examples/inbox/environment/query.sql) and writes a migration for a fresh inbox.
+
+```text
+read query.sql
+  SELECT id, subject
+  FROM messages
+  WHERE mailbox_id = ? AND unread = 1
+  ORDER BY received_at DESC
+  LIMIT 20;
+write out/index.sql
+  CREATE INDEX lookup ON messages(mailbox_id, received_at);
+157,139 -> 361 SQLite VM steps
+20 rows unchanged, reward 0.9977
+```
+
+Gym simulates the file tools. [SQLite runs the query](src/openclaw_gym/examples/inbox/environment/workload.py) before and after indexing. The reward is the fraction of query steps saved if the same 20 rows come back in order. Counts vary by SQLite version and exclude index creation.
+
+## Try the wrong index
+
+Give the mailbox search the sender's index, then try the date alone and the learned choice.
+
+```python
+import asyncio
+from openclaw_gym.examples import sqlite
+
+best = sqlite.winners(asyncio.run(sqlite.train()))
+for index in (best["sender"], "received_at", best["mailbox"]):
+    env = sqlite.episode("mailbox")
+    agent = sqlite.policy({"mailbox": index})
+    result = asyncio.run(env.rollout(agent))
+    print(f"{index:<25} {result.reward:.4f}")
 ```
 
 ```text
-read fruit.txt -> pear, lime, pear, kiwi, pear
-write out/count.txt -> 3
-simulated reward 1.0
+sender_id, received_at    0.0000
+received_at               0.9419
+mailbox_id, received_at   0.9977
 ```
 
-Try `openclaw-gym demo --count 0`. The reward drops to `0.0`. The demo runs offline and simulates the tools and grade in memory.
+The last index lets SQLite scan a single mailbox, newest first, and stop after 20 matches.
 
 ## Run it with OpenClaw
 
-OpenClaw runs the tools in a container. [Harbor](https://github.com/harbor-framework/harbor) grades the file. The [Python policy](src/openclaw_gym/policy.py) needs no model or API key.
-
-Use npm and Docker Compose v2 on Linux or macOS. Run `init` once. The first run downloads the task image.
+With npm and Docker Compose v2 on Linux or macOS, let OpenClaw perform the read and write. [Harbor](https://github.com/harbor-framework/harbor) grades the file in a container. Use a fresh output directory.
 
 ```sh
-openclaw-gym init
 npm pack --ignore-scripts --silent openclaw@2026.11.5
-openclaw-gym run practice.json \
-  --package openclaw-2026.11.5.tgz --output runs/pears
+openclaw-gym demo sqlite --package openclaw-2026.11.5.tgz --output runs/inbox
+openclaw-gym replay runs/inbox/0001.json
 ```
 
-Look for `"status": "graded"` and `"reward": 1.0`. Use a fresh output directory for each run.
+Keep traces private. [Inspect each decision](docs/training.md#collect-and-replay-runs) or [write your own policy](docs/training.md#supply-a-policy). Use [benchmark runs](docs/evaluation.md) for evaluation only.
 
-## Read the saved run
-
-```python
-from openclaw_gym import Trace
-
-trace = Trace.load("runs/pears/0001.json")
-for step in trace.transitions():
-    action = step["action"]["output"][0]
-    print(action.get("name", "finish"), step["reward"])
-```
-
-```text
-read 0.0
-write 0.0
-finish 1.0
-```
-
-The [grader](src/openclaw_gym/practice/tests/test.sh) scores the whole task at the last step. That's why the first two rewards are zero.
-
-**[Write your own Python policy](docs/training.md#supply-a-policy)** and test it offline with `gym.demo()`.
-
-Keep traces private. [Benchmark runs](docs/evaluation.md) support replay only. Never use them for training.
-
-[Gymnasium](docs/training.md#gymnasium) · [Hugging Face](docs/training.md#build-an-openenv-space) · [Prime Intellect](integrations/prime/README.md) · [Examples](examples) · [Contributing](CONTRIBUTING.md)
+[Gymnasium](docs/training.md#gymnasium) · [Hugging Face](docs/training.md#hugging-face-datasets) · [Prime Intellect](integrations/prime/README.md) · [Examples](examples) · [Contributing](CONTRIBUTING.md)

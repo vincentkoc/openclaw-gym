@@ -16,32 +16,64 @@ from openclaw_gym.trace import Trace
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples/practice.json"
 
 
-def positive(package: Path, root: Path) -> Trace:
-    def cli(*args):
-        result = subprocess.run(
-            ["openclaw-gym", *args],
-            cwd=root,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        return json.loads(result.stdout)
+def cli(root: Path, *args: str | Path) -> dict:
+    result = subprocess.run(
+        ["openclaw-gym", *args], cwd=root, check=True, capture_output=True, text=True
+    )
+    return json.loads(result.stdout)
 
-    cli("init")
+
+def positive(package: Path, root: Path) -> Trace:
+    cli(root, "init")
     assert Manifest.load(root / "practice.json") == Manifest.load(EXAMPLE)
     output = Path("runs/pears")
     report = cli(
-        "run", "practice.json", "--package", package.resolve(), "--output", output
+        root, "run", "practice.json", "--package", package.resolve(), "--output", output
     )
     path = root / output / "0001.json"
     trace = Trace.load(path)
     assert report == {"trace": path.name, **trace.summary()}
-    assert cli("replay", path) == {"frames": 4, **trace.summary()}
+    assert cli(root, "replay", path) == {"frames": 4, **trace.summary()}
     transitions = root / "rows.jsonl"
-    assert cli("export", path, "--output", transitions) == {"transitions": 3}
+    assert cli(root, "export", path, "--output", transitions) == {"transitions": 3}
     rows = [json.loads(row) for row in transitions.read_text().splitlines()]
     assert [r["reward"] for r in rows] == [0.0, 0.0, 1.0]
     assert rows[-1]["terminated"] and len(rows[-1]["episode"]["tools"]) == 2
+    return trace
+
+
+def inbox(package: Path, root: Path) -> Trace:
+    from datasets import Dataset, load_from_disk
+
+    output = Path("runs/inbox")
+    subprocess.run(
+        [
+            "openclaw-gym",
+            "demo",
+            "sqlite",
+            "--package",
+            package.resolve(),
+            "--output",
+            output,
+        ],
+        cwd=root,
+        check=True,
+    )
+    path = root / output / "0001.json"
+    trace = Trace.load(path)
+    assert trace.manifest.trial().task.name == "examples/inbox"
+    assert cli(root, "replay", path) == {"frames": 4, **trace.summary()}
+    scores = trace.outcome.rewards
+    assert scores and scores["matching_rows"] == 20
+    assert 0 < scores["after_steps"] < scores["before_steps"] / 10
+    assert scores["reward"] == 1 - scores["after_steps"] / scores["before_steps"]
+    dataset = root / output / "dataset"
+    report = cli(root, "export", path, "--format", "huggingface", "--output", dataset)
+    assert report == {"transitions": 3}
+    rows = load_from_disk(str(dataset))
+    assert isinstance(rows, Dataset) and str(rows.split) == "train"
+    assert list(rows["reward"]) == [0.0, 0.0, scores["reward"]]
+    assert rows[2]["terminated"] and rows[2]["episode"]["outcome"]["reward_valid"]
     return trace
 
 
@@ -78,10 +110,10 @@ def verify(trace: Trace, mode: str) -> None:
         assert list(trace.replay())[-1].truncated
         return
 
-    score = 1.0 if mode == "correct" else 0.0
-    assert trace.outcome.status == "graded" and trace.outcome.rewards == {
-        "reward": score
-    }
+    assert trace.outcome.status == "graded"
+    if mode != "inbox":
+        score = 1.0 if mode == "correct" else 0.0
+        assert trace.outcome.rewards == {"reward": score}
     metadata = trace.agent_metadata
     assert metadata and metadata["uid"] != 0 and not metadata["workspace_writable"]
     assert metadata["runtime"]["requests"] == len(trace.turns) == 3
@@ -104,6 +136,8 @@ if __name__ == "__main__":
     with TemporaryDirectory() as directory:
         root = Path(directory)
         verify(positive(package, root), "correct")
+        if "--inbox" in sys.argv:
+            verify(inbox(package, root), "inbox")
         if "--controls" in sys.argv:
             for mode in ("wrong", "cancel"):
                 verify(asyncio.run(control(package, root, mode)), mode)

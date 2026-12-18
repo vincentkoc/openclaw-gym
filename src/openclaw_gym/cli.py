@@ -7,6 +7,7 @@ import os
 import signal
 import sys
 import tarfile
+from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from openclaw_gym.episode import Payload
 from openclaw_gym.gateway import ResponsesPolicy
 from openclaw_gym.manifest import Manifest
 from openclaw_gym.policy import practice, practice_action
-from openclaw_gym.runner import demo, prepare_run, validate
+from openclaw_gym.runner import PreparedRun, RunResult, demo, prepare_run, validate
 from openclaw_gym.space_assets.client import add_play_arguments, play
 from openclaw_gym.trace import Trace
 
@@ -55,13 +56,18 @@ def run_command(
             json.dumps({"trace": path.name, **trace.summary()}), file=stdout, flush=True
         )
 
-    async def execute() -> int:
+    return 0 if _execute(prepared, report).ok else 1
+
+
+def _execute(
+    prepared: PreparedRun, report: Callable[[Path, Trace], None] | None = None
+) -> RunResult:
+    async def execute() -> RunResult:
         # asyncio.run handles Ctrl-C. Give SIGTERM the same Harbor teardown path.
         task = asyncio.current_task()
         assert task is not None
         asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)
-        result = await prepared.execute(report)
-        return 0 if result.ok else 1
+        return await prepared.execute(report)
 
     with (
         (prepared.output / "runner.log").open("x") as log,
@@ -90,8 +96,45 @@ def _demo(count: int | None) -> None:
     print("simulated reward", frame.reward)
 
 
+def _sqlite_demo(args: argparse.Namespace) -> int:
+    from openclaw_gym.examples import sqlite
+
+    if args.count is not None:
+        raise ValueError("--count is only for the fruit demo")
+    if (args.output is None) != (args.package is None):
+        raise ValueError("supply both --package and --output to run OpenClaw")
+
+    scores = asyncio.run(sqlite.train())
+    sqlite.show_scores(scores)
+    choices = sqlite.winners(scores)
+    policy = sqlite.policy(choices)
+    if args.package is None:
+        env = sqlite.episode("mailbox")
+        end = asyncio.run(env.rollout(policy))
+        assert end.info is not None
+        sqlite.show_result(end.info, env.turns)
+    else:
+        prepared = prepare_run(
+            sqlite.plan(),
+            package=args.package,
+            output=args.output,
+            tasks_dir=sqlite.TASKS,
+            exporter_package=None,
+            policy=policy,
+        )
+        result = _execute(prepared)
+        if not result.ok:
+            return 1
+        (trace,) = result.traces()
+        sqlite.show_result(trace.outcome, trace.turns)
+        print(f"Saved private OpenClaw trace {result.trace_paths[0].name}")
+    return 0
+
+
 def _dispatch(args: argparse.Namespace) -> int:
     if args.command == "demo":
+        if args.example == "sqlite":
+            return _sqlite_demo(args)
         _demo(args.count)
         return 0
     if args.command == "hf":
@@ -172,9 +215,23 @@ def _dispatch(args: argparse.Namespace) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(prog="openclaw-gym")
     commands = parser.add_subparsers(dest="command", required=True)
-    example = commands.add_parser("demo", help="simulate the fruit task offline")
+    example = commands.add_parser(
+        "demo",
+        help="run 'demo sqlite' to tune an inbox query or 'demo' for the fruit task",
+    )
     example.add_argument(
         "--count", type=int, help="write this number instead of the policy's answer"
+    )
+    sqlite = example.add_subparsers(dest="example").add_parser(
+        "sqlite", help="learn an index choice from measured SQLite work"
+    )
+    sqlite.add_argument(
+        "--package",
+        type=Path,
+        help="run the learned policy in OpenClaw with this tarball",
+    )
+    sqlite.add_argument(
+        "--output", type=Path, help="new directory for the private Harbor run"
     )
     hf = commands.add_parser(
         "hf", help="stage, load or play a Hugging Face practice environment"
