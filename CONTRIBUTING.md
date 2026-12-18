@@ -42,13 +42,13 @@ The script runs `openclaw agent --local` with a fresh home and state, a read-onl
 Use Docker Compose v2 and the [worker prerequisites](docs/evaluation.md#check-the-worker). The first run needs the task image and npm dependencies. Run the checks serially.
 
 ```sh
-python tests/harbor_smoke.py openclaw-2026.11.5.tgz --controls
+python tests/harbor_smoke.py openclaw-2026.11.5.tgz --inbox --controls
 (umask 077 && python tests/gateway_smoke.py openclaw-2026.11.5.tgz)
 python tests/timeout_smoke.py openclaw-2026.11.5.tgz
 python tests/timeout_smoke.py openclaw-2026.11.5.tgz --interrupt
 ```
 
-- The Harbor controls submit the correct answer, a wrong answer to the same grader and a cancellation at the first decision. Each needs real image and container IDs and a clean project. Omit `--controls` for only the positive case.
+- The Harbor check starts with the practice task. Use `--inbox` with the Hugging Face extra for the [SQLite tutorial](README.md#run-it-with-openclaw). It checks the matching rows, query work, native tool calls and rewards in a local Dataset. Use `--controls` to add a wrong answer and a cancellation on the practice task. Each run needs real image and container IDs and a clean project.
 - The loopback gateway uses simulated usage and a separate non-root verifier. Expect a grade of 1 and two clean projects under `umask 077`.
 - The timeout checks leave the first request unanswered until the deadline or SIGTERM. Expect a disconnected client, the full reservation held, the exact project removed and no second trial.
 

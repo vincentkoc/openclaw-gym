@@ -32,10 +32,11 @@ jobs:
           "$client/bin/python" -m pip check
           ty check --python "$client" .
           "$client/bin/python" -m pytest -q
-      - name: Run one secretless Harbor episode
+      - name: Run the practice and SQLite episodes with OpenClaw and Harbor
         env:
           LITELLM_LOCAL_MODEL_COST_MAP: "True"
+          HF_HUB_OFFLINE: "1"
         run: |
           package="$RUNNER_TEMP/openclaw.tgz"
           curl -fsSL --retry 3 -o "$package" https://registry.npmjs.org/openclaw/-/openclaw-2026.11.5.tgz
-          python tests/harbor_smoke.py "$package"
+          python tests/harbor_smoke.py "$package" --inbox
