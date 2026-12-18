@@ -53,7 +53,9 @@ The default path accepts JSON or an SSE stream with one terminal response. Both 
 
 Each completion needs the actual model and tier, input and output counts, and a response ID unique within the episode. Cached input and reasoning counts must fit their respective totals. A conflicting or reused receipt leaves the request unanswered. The gateway must settle its ledger before forwarding completion.
 
-Replay checks the same receipts for both frozen transports. New buffered gateway traces record `gateway_receipts: true`. For older frozen traces, reported usage on any turn requires a complete receipt on every answered turn. A script that supplies IDs without usage keeps the full reservation.
+Replay checks the same receipts for both frozen transports. New buffered gateway traces record `gateway_receipts: true`. Replay them with the producing Gym wheel because older readers reject the new field.
+
+For older frozen traces, reported usage on any turn requires a complete receipt on every answered turn. A script that supplies IDs without usage keeps the full reservation.
 
 </details>
 
