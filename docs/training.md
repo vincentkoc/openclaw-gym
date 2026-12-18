@@ -269,14 +269,16 @@ To share a **playable exercise**, build a Docker Space. The client can read the 
 ```sh
 python -m pip install '.[openenv]'
 openclaw-gym hf space --output runs/space
-openenv validate runs/space --level static --skip-build
+openclaw-gym hf validate runs/space
 docker build -t openclaw-practice runs/space
 docker run --rm --init --cpus 2 --memory 4g -p 127.0.0.1:8000:8000 openclaw-practice
 ```
 
+`hf validate` runs OpenEnv's static checks and compares its source digest with a fresh export from the installed Gym package. Run it before customizing the Space. It exits with an error on a failed check or changed source. A clean export can still show `"sdk_verdict": "warn"`. See `sdk_skipped` for the checks OpenEnv left out. This step never builds or runs the image.
+
 In another terminal with the same virtual environment, run `openclaw-gym hf play`. Expect `{"status": "graded", "reward": 1.0}`. Use `--port PORT` for a different local port. For an existing public deployment, use `openclaw-gym hf play --space OWNER/NAME`.
 
-The `hf space` command writes `openenv.yaml`, the server, [client](../src/openclaw_gym/space_assets/client.py), Dockerfile and validation plan locally. The build needs the Python and npm registries. It checks the OpenClaw package. Each episode uses temporary state. For full model requests and saved traces, use the [Harbor worker](#hugging-face-openenv).
+The build downloads pinned Python packages and verifies the OpenClaw tarball. Each episode has 150 seconds including grading. See the [client](../src/openclaw_gym/space_assets/client.py) for the three actions. For full model requests and saved traces, use the [Harbor worker](#hugging-face-openenv).
 
 ## Share a Harbor task
 

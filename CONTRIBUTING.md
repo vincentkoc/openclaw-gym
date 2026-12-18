@@ -56,10 +56,11 @@ For the frozen profile, use the [native evaluation fixture](docs/evaluation.md#r
 
 ## Check the OpenEnv Space
 
-On an isolated worker with Docker, install the OpenEnv extra and use a new output directory. Run these commands serially.
+Install the OpenEnv extra and stage a fresh Space. The first two commands run offline. Run the remaining checks serially on an isolated Docker worker.
 
 ```sh
 openclaw-gym hf space --output runs/space
+openclaw-gym hf validate runs/space
 docker build -t openclaw-practice runs/space
 python tests/space_smoke.py openclaw-practice runs/space
 openenv validate runs/space --level runtime --local
@@ -67,7 +68,7 @@ openenv validate runs/space --level runtime --local
 
 The [native check](tests/space_smoke.py) uses read-only containers with 2 CPUs and 4 GiB of memory. It checks the wrong answer, a fresh reset, disconnect cleanup, both clients and both runtime users. Expect rewards of 0 and 1. It removes each container by ID.
 
-The SDK can report successful startup even if OpenClaw cannot make its first request. Keep the graded check alongside the SDK report. OpenEnv 1.0.0 skips some unimplemented checks and reports a warning.
+The SDK can report successful startup even if OpenClaw cannot make its first request. Keep the graded check alongside the SDK report. OpenEnv 1.0.0 and 1.1.0 skip nine static checks. `hf validate` preserves that warning and separately checks the source digest against this installation's export.
 
 To refresh the Space's Python pins, stage a fresh Space after editing [project.toml](src/openclaw_gym/space_assets/project.toml). Resolve both Linux targets and compare them before replacing [requirements.txt](src/openclaw_gym/space_assets/requirements.txt).
 

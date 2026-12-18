@@ -56,4 +56,4 @@ openclaw-gym replay runs/inbox/0001.json
 
 **Keep traces private.** [Inspect each decision](docs/training.md#collect-and-replay-runs) or [write your own policy](docs/training.md#supply-a-policy). Use [benchmark runs](docs/evaluation.md) only for evaluation, never for training.
 
-[Gymnasium](docs/training.md#gymnasium) · [Hugging Face](docs/training.md#hugging-face-datasets) · [Prime Intellect](integrations/prime/README.md) · [Examples](examples) · [Contributing](CONTRIBUTING.md)
+[Gymnasium](docs/training.md#gymnasium) · [Hugging Face Datasets](docs/training.md#hugging-face-datasets) · [OpenEnv Space](docs/training.md#build-an-openenv-space) · [Prime Intellect](integrations/prime/README.md) · [Examples](examples) · [Contributing](CONTRIBUTING.md)
