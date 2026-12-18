@@ -12,9 +12,11 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from openclaw_gym.episode import Payload
 from openclaw_gym.gateway import ResponsesPolicy
 from openclaw_gym.manifest import Manifest
-from openclaw_gym.runner import prepare_run, validate
+from openclaw_gym.policy import practice, practice_action
+from openclaw_gym.runner import demo, prepare_run, validate
 from openclaw_gym.space_assets.client import add_play_arguments, play
 from openclaw_gym.trace import Trace
 
@@ -69,7 +71,29 @@ def run_command(
         return asyncio.run(execute())
 
 
+def _demo(count: int | None) -> None:
+    def choose(request: Payload) -> Payload:
+        reply = practice(request)
+        if reply["output"][0].get("name") == "write":
+            fruit = request["input"][-1]["output"].splitlines()
+            print("read fruit.txt ->", ", ".join(fruit))
+            if count is not None:
+                reply = practice_action("write", count)
+            args = json.loads(reply["output"][0]["arguments"])
+            print("write out/count.txt ->", args["content"].strip())
+        return reply
+
+    frame = asyncio.run(demo().rollout(choose))
+    if frame.truncated:
+        assert frame.info is not None
+        raise ValueError(f"practice simulation stopped ({frame.info.status})")
+    print("simulated reward", frame.reward)
+
+
 def _dispatch(args: argparse.Namespace) -> int:
+    if args.command == "demo":
+        _demo(args.count)
+        return 0
     if args.command == "hf":
         from openclaw_gym.hub import export_practice, export_space, load_practice
 
@@ -148,6 +172,10 @@ def _dispatch(args: argparse.Namespace) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(prog="openclaw-gym")
     commands = parser.add_subparsers(dest="command", required=True)
+    example = commands.add_parser("demo", help="simulate the fruit task offline")
+    example.add_argument(
+        "--count", type=int, help="write this number instead of the policy's answer"
+    )
     hf = commands.add_parser(
         "hf", help="stage, load or play a Hugging Face practice environment"
     )
