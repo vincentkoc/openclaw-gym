@@ -30,10 +30,12 @@ def test_hub_directory_works_with_both_native_loaders(tmp_path, monkeypatch):
     root = tmp_path / "dataset"
     export_practice(root)
     card = DatasetCard.load(root / "README.md")
+    assert card.data.license == "mit"
     assert set(card.data.tags) == {"rl-environment", "harbor", "openenv"}
     task_dir = root / TASK
     assert not any(p.is_symlink() for p in root.rglob("*"))
     assert {str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()} == {
+        "LICENSE",
         "README.md",
         *(f"{TASK}/{name}" for name in FILES),
     }
@@ -190,6 +192,7 @@ def test_space_cli_stages_a_complete_native_package(tmp_path):
     paths = {p.relative_to(space).as_posix() for p in space.rglob("*") if p.is_file()}
     assert {
         "Dockerfile",
+        "LICENSE",
         "server/app.py",
         "client.py",
         "openclaw_gym/bridge.mjs",
@@ -207,6 +210,7 @@ def test_space_pins_the_python_environment_used_by_the_build(tmp_path):
     space = tmp_path / "space"
     export_space(space)
     project = tomllib.loads((space / "pyproject.toml").read_text())
+    assert project["project"]["license"] == "MIT"
     versions = {}
     for line in (space / "requirements.txt").read_text().splitlines():
         name, version = line.split("==")

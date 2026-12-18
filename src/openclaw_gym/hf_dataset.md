@@ -1,5 +1,6 @@
 ---
 pretty_name: OpenClaw Gym fruit count
+license: mit
 tags:
 - rl-environment
 - harbor

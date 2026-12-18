@@ -2,6 +2,8 @@
 
 import asyncio
 from contextlib import asynccontextmanager
+from importlib.metadata import distribution
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -54,6 +56,13 @@ RESPONSE: dict[str, Any] = {
         "input_tokens_details": {"cached_tokens": 7},
     },
 }
+
+
+def test_prime_wheel_carries_the_same_license_as_gym():
+    package = distribution("openclaw-gym-prime")
+    assert package.metadata["License-Expression"] == "MIT"
+    notice = Path(__file__).resolve().parents[3] / "LICENSE"
+    assert package.read_text("licenses/LICENSE") == notice.read_text()
 
 
 @asynccontextmanager

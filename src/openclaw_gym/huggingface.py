@@ -101,13 +101,16 @@ async def save_inbox_samples(path: Path) -> tuple[int, int]:
 
 def _write_samples(path: Path, samples: Dataset) -> tuple[int, int]:
     from openclaw_gym.examples import sqlite
+    from openclaw_gym.hub import write_license
 
     episodes = len(samples.unique("episode"))
     path.mkdir(mode=0o700)
+    write_license(path)
     (path / "data").mkdir()
     samples.to_parquet(str(path / "data/train.parquet"))
     (path / "README.md").write_text(f"""---
 pretty_name: OpenClaw Gym SQLite training decisions
+license: mit
 tags: [reinforcement-learning, sqlite, synthetic]
 ---
 

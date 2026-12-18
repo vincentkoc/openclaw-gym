@@ -14,6 +14,7 @@ RUN --network=none cd node_modules/openclaw && node scripts/postinstall-bundled-
 
 FROM python:3.12-slim-bookworm
 LABEL org.opencontainers.image.title="OpenClaw fruit count" \
+      org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.description="OpenClaw Gym practice environment for OpenEnv" \
       org.opencontainers.image.source="https://github.com/vincentkoc/openclaw-gym" \
       org.opencontainers.image.version="0.1.0"
@@ -22,7 +23,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends diffutils libat
 WORKDIR /opt/gym
 COPY requirements.txt .
 RUN python -m pip install --no-cache-dir --no-compile --only-binary=:all: --no-deps -r requirements.txt
-COPY __init__.py client.py pyproject.toml ./
+COPY __init__.py client.py pyproject.toml LICENSE ./
 COPY server server
 COPY openclaw_gym openclaw_gym
 RUN python -m pip install --no-cache-dir --no-deps . \
