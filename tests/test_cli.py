@@ -19,6 +19,21 @@ def cli(*args):
     )
 
 
+def test_installed_demo_shows_the_write_and_reward_without_creating_files(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    for args, count, reward in [((), 3, 1.0), (("--count", "0"), 0, 0.0)]:
+        result = cli("demo", *args)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines() == [
+            "read fruit.txt -> pear, lime, pear, kiwi, pear",
+            f"write out/count.txt -> {count}",
+            f"simulated reward {reward}",
+        ]
+    assert not list(tmp_path.iterdir())
+
+
 def test_cli_setup_failure_keeps_trial_order_and_refuses_reuse(tmp_path):
     manifest = tmp_path / "plan.json"
     data = json.loads(EXAMPLE.read_text())

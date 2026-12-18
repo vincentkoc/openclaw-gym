@@ -1,39 +1,42 @@
 # OpenClaw Gym
 
-OpenClaw Gym is a Python environment for reinforcement learning with [OpenClaw](https://github.com/openclaw/openclaw) agents. Choose actions, replay a run and collect training data.
+OpenClaw Gym is a Python environment for reinforcement learning with [OpenClaw](https://github.com/openclaw/openclaw) agents. Your policy chooses each action. A grader scores the result.
 
-**How many pears are in the file?** In the first task, the agent reads `fruit.txt` and writes the count to `out/count.txt`. A correct reply in chat earns zero if the file is missing.
+**How many pears are in `fruit.txt`?** The agent must write the answer to `out/count.txt`. A correct chat reply earns zero if the file is missing.
 
 ## Try it without Docker
 
-Run these commands from the repository root with Python 3.12 or later. This demo simulates the tools and the grade in memory. It needs no API key and writes no task files.
+Use Python 3.12+ from the repository root. Already installed? Run the last command anywhere.
 
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install .
-python examples/offline.py
+openclaw-gym demo
 ```
 
 ```text
-read fruit.txt
-write out/count.txt
-simulation only: 3 decisions, reward 1.0
+read fruit.txt -> pear, lime, pear, kiwi, pear
+write out/count.txt -> 3
+simulated reward 1.0
 ```
+
+Try `openclaw-gym demo --count 0`. The reward drops to `0.0`. The demo runs offline and simulates the tools and grade in memory.
 
 ## Run it with OpenClaw
 
-OpenClaw runs the tools in a container and [Harbor](https://github.com/harbor-framework/harbor) grades the file. A [Python policy](src/openclaw_gym/policy.py) chooses each action without calling a model.
+OpenClaw runs the tools in a container. [Harbor](https://github.com/harbor-framework/harbor) grades the file. The [Python policy](src/openclaw_gym/policy.py) needs no model or API key.
 
-Use npm and Docker Compose v2 on Linux or macOS. The first run downloads the task image and dependencies. Choose a new output directory each time.
+Use npm and Docker Compose v2 on Linux or macOS. Run `init` once. The first run downloads the task image.
 
 ```sh
+openclaw-gym init
 npm pack --ignore-scripts --silent openclaw@2026.11.5
-openclaw-gym run examples/practice.json \
+openclaw-gym run practice.json \
   --package openclaw-2026.11.5.tgz --output runs/pears
 ```
 
-Look for `"status": "graded"` and `"reward": 1.0`. Gym saves the run in `runs/pears/0001.json`.
+Look for `"status": "graded"` and `"reward": 1.0`. Use a fresh output directory for each run.
 
 ## Read the saved run
 
@@ -52,9 +55,9 @@ write 0.0
 finish 1.0
 ```
 
-The first two zeros mean the [grader](src/openclaw_gym/practice/tests/test.sh) hasn't run yet. The last step carries the score for the whole task.
+The [grader](src/openclaw_gym/practice/tests/test.sh) scores the whole task at the last step. That's why the first two rewards are zero.
 
-**[Change one decision](docs/training.md#supply-a-policy)** to see what happens when the agent writes the wrong answer.
+**[Write your own Python policy](docs/training.md#supply-a-policy)** and test it offline with `gym.demo()`.
 
 Keep traces private. [Benchmark runs](docs/evaluation.md) support replay only. Never use them for training.
 

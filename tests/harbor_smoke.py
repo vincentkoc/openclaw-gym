@@ -10,23 +10,30 @@ from tempfile import TemporaryDirectory
 from openclaw_gym.episode import Episode
 from openclaw_gym.harbor import HarborDriver
 from openclaw_gym.manifest import Manifest
-from openclaw_gym.policy import practice
+from openclaw_gym.policy import practice, practice_action
 from openclaw_gym.trace import Trace
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples/practice.json"
 
 
-def cli(*args):
-    result = subprocess.run(
-        ["openclaw-gym", *args], check=True, capture_output=True, text=True
-    )
-    return json.loads(result.stdout)
-
-
 def positive(package: Path, root: Path) -> Trace:
-    output = root / "run"
-    report = cli("run", EXAMPLE, "--package", package, "--output", output)
-    path = output / "0001.json"
+    def cli(*args):
+        result = subprocess.run(
+            ["openclaw-gym", *args],
+            cwd=root,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return json.loads(result.stdout)
+
+    cli("init")
+    assert Manifest.load(root / "practice.json") == Manifest.load(EXAMPLE)
+    output = Path("runs/pears")
+    report = cli(
+        "run", "practice.json", "--package", package.resolve(), "--output", output
+    )
+    path = root / output / "0001.json"
     trace = Trace.load(path)
     assert report == {"trace": path.name, **trace.summary()}
     assert cli("replay", path) == {"frames": 4, **trace.summary()}
@@ -48,10 +55,8 @@ async def control(package: Path, output: Path, mode: str) -> Trace:
             if mode == "cancel":
                 break
             reply = practice(frame.observation)
-            if reply["id"] == "resp_write":
-                reply["output"][0]["arguments"] = json.dumps(
-                    {"path": "out/count.txt", "content": "0\n"}
-                )
+            if reply["output"][0].get("name") == "write":
+                reply = practice_action("write", 0)
             frame = await env.step(reply)
     trace = await asyncio.to_thread(Trace.capture, env)
     if mode == "wrong":

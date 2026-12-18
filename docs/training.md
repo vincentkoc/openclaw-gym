@@ -2,31 +2,36 @@
 
 Your policy chooses what the agent does next. Gym records each choice and the final score. Your trainer decides how to update the model.
 
-Start with the [practice run](../README.md#run-it-with-openclaw) for the Python examples. Keep the OpenClaw tarball and use a fresh output directory each time.
+Start with the [Python install](../README.md#try-it-without-docker). The first example runs offline.
 
 Using Hugging Face? [Package the task](#share-a-harbor-task), [build a playable Space](#build-an-openenv-space) or [save decisions locally](#hugging-face-datasets).
 
 ## Supply a policy
 
-What happens if the agent reads the right file but writes the wrong answer? This policy changes just the write. Run it from the repository root.
+What happens if the agent reads the right file but writes the wrong answer? Try both policies on the same fruit list.
 
 ```python
 import asyncio
-import json
-
 import openclaw_gym as gym
 
 
 def write_zero(request):
     reply = gym.practice(request)
-    call = reply["output"][0]
-    if call.get("name") == "write":
-        args = json.loads(call["arguments"])
-        args["content"] = "0\n"
-        call["arguments"] = json.dumps(args)
+    if reply["output"][0].get("name") == "write":
+        return gym.practice_action("write", count=0)
     return reply
 
 
+for policy in (write_zero, gym.practice):
+    frame = asyncio.run(gym.demo().rollout(policy))
+    print(frame.reward)
+```
+
+Expect `0.0` and then `1.0`. Each call to `gym.demo()` gives you a fresh [in-memory episode](../examples/offline.py). The simulation saves no trace.
+
+To check the same policy with the real grader, [set up OpenClaw](../README.md#run-it-with-openclaw). Keep the tarball and run this in the same Python session.
+
+```python
 result = asyncio.run(
     gym.run(
         gym.Manifest.practice(),
@@ -39,7 +44,7 @@ for trace in result.traces():
     print(trace.final.reward, trace.outcome.status)
 ```
 
-Expect `0.0 graded`. The run succeeded and the answer was wrong. Change `policy` to `gym.practice` and `output` to `"runs/correct"`. Now expect `1.0 graded`.
+Expect `0.0 graded`. The run succeeded and the answer was wrong. Use a new output directory for each run.
 
 A policy takes one request in the OpenAI Responses format and returns a completed response as a Python dictionary. Use an async function for model calls so Gym can cancel them at the deadline. The built-in `gym.practice` only handles fruit counting.
 
@@ -168,7 +173,7 @@ An unanswered request has no row. An interrupted action can have both a next req
 
 ## Gymnasium
 
-The [example](../examples/gymnasium_loop.py) passes one episode to `gymnasium.make("openclaw_gym.gymnasium:OpenClaw-v0", episode=episode)`. You can also import `OpenClawEnv` from `openclaw_gym.gymnasium`.
+After `import gymnasium` and `import openclaw_gym as gym`, try `gymnasium.make("openclaw_gym.gymnasium:OpenClaw-v0", episode=gym.demo())` offline. The [example](../examples/gymnasium_loop.py) uses a Harbor episode to save a trace.
 
 ```sh
 python -m pip install '.[gymnasium]'
