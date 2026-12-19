@@ -15,6 +15,14 @@ class UncertainResponse(ValueError):
     """The gateway did not deliver a complete, attributable usage receipt."""
 
 
+def http_status(error: BaseException) -> int | None:
+    """Both transports keep their original exceptions. Record only the status."""
+    cause = error.__cause__ if isinstance(error, UncertainResponse) else error
+    return (
+        cause.response.status_code if isinstance(cause, httpx.HTTPStatusError) else None
+    )
+
+
 # Bound both an unfinished SSE record and the withheld completion/trailer.
 MAX_EVENT_BYTES = 8 * 1024 * 1024
 

@@ -10,7 +10,7 @@ from typing import Any, Literal, NamedTuple
 
 from harbor.models.trajectories import Trajectory
 from harbor.utils.path_safety import validate_output_path
-from pydantic import AwareDatetime, NonNegativeInt
+from pydantic import AwareDatetime, Field, NonNegativeInt
 
 from openclaw_gym._records import Record
 from openclaw_gym.accounting import Turn
@@ -19,6 +19,7 @@ from openclaw_gym.manifest import REFERENCE_EXPORTER, Digest
 type Scope = tuple[str, str, str]  # trace, session, run
 type Key = tuple[Scope, str, str]  # scope, tool call ID, name
 type Process = tuple[Scope, str]
+type TranscriptError = tuple[int, str, str, str, str]
 type ExportStatus = Literal["complete", "partial", "unavailable"]
 
 
@@ -48,6 +49,31 @@ class Tool(Record):
         return None if end is None else (end - self.started_at).total_seconds() * 1000
 
 
+class Rejection(Record):
+    index: NonNegativeInt
+    response_id: str
+    call_id: str
+    name: str
+
+    def matches(self, turn: Turn) -> bool:
+        response = turn.response or {}
+        match response.get("output"):
+            case [
+                {
+                    "type": "function_call",
+                    "name": name,
+                    "call_id": str(call),
+                    "id": str(item),
+                }
+            ]:
+                return (
+                    response.get("id") == self.response_id
+                    and name == self.name
+                    and f"{call}|{item}" == self.call_id
+                )
+        return False
+
+
 class Evidence(Record):
     digest: Digest
     malformed: NonNegativeInt
@@ -55,19 +81,31 @@ class Evidence(Record):
     unmatched_results: NonNegativeInt
     response_ids: tuple[str | None, ...]
     tools: tuple[Tool, ...]
+    rejections: tuple[Rejection, ...] = Field(
+        default=(), exclude_if=lambda value: not value
+    )
 
     def summary(self, turns: Sequence[Turn]) -> dict[str, Any]:
         ids = [(turn.response or {}).get("id") for turn in turns]
+        unique = bool(ids) and all(_text(i) for i in ids) and len(set(ids)) == len(ids)
+        joined = list(self.response_ids)
+        for rejection in self.rejections:
+            if rejection.index >= len(turns) or not rejection.matches(
+                turns[rejection.index]
+            ):
+                break
+            joined.insert(rejection.index, rejection.response_id)
         return {
             "events_digest": self.digest,
             "malformed_events": self.malformed,
             "duplicate_tools": self.duplicates,
             "unmatched_results": self.unmatched_results,
             "assistant_messages": len(self.response_ids),
-            "response_ids_match": bool(ids)
-            and all(isinstance(i, str) and i for i in ids)
-            and len(set(ids)) == len(ids)
-            and tuple(ids) == self.response_ids,
+            "response_ids_match": unique and tuple(ids) == self.response_ids,
+            "snapshot_rejections": len(self.rejections),
+            "decision_ids_match": unique
+            and ids == joined
+            and len(ids) == len(self.response_ids) + len(self.rejections),
             "calls": len(self.tools),
             "failed_tools": sum(t.success is False for t in self.tools),
             "missing_results": sum(t.returned_at is None for t in self.tools),
@@ -99,6 +137,10 @@ def _object(value: object) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise TypeError("expected event object")
     return value
+
+
+def _scope(event: dict[str, Any]) -> Scope:
+    return _field(event, "traceId"), _field(event, "sessionId"), _field(event, "runId")
 
 
 def family_events(
@@ -162,11 +204,79 @@ def family_events(
         return "unavailable", None
 
 
+def _rejections(
+    snapshot: dict[str, Any],
+    responses: list[str | None],
+    errors: list[TranscriptError],
+    sessions: set[tuple[str | None, str | None]],
+    tools: list[Tool],
+) -> tuple[Rejection, ...]:
+    """Join a missing assistant only when the snapshot and both tool results agree."""
+    if not errors:
+        return ()
+    try:
+        scope = _scope(snapshot)
+        messages = _object(snapshot["data"])["messagesSnapshot"]
+        if not isinstance(messages, list) or sessions - {scope[:2]}:
+            return ()
+        failed = {
+            (t.call_id, t.name)
+            for t in tools
+            if t.scope == scope and t.success is False
+        }
+        found = []
+        seen = 0
+        previous = -1
+        for i, message in enumerate(messages):
+            # The exporter may replace the rest of the snapshot with placeholders.
+            if message == "[Truncated]":
+                break
+            if _object(message)["role"] != "assistant":
+                continue
+            identity = _field(message, "responseId")
+            if seen < len(responses) and responses[seen] == identity:
+                seen += 1
+                continue
+            (block,) = message["content"]
+            call, name = _field(block, "id"), _field(block, "name")
+            result = _object(messages[i + 1])
+            error = (seen, scope[0], scope[1], call, name)
+            if (
+                identity in responses
+                or block["type"] != "toolCall"
+                or (call, name) not in failed
+                or result["role"] != "toolResult"
+                or result["isError"] is not True
+                or result["toolCallId"] != call
+                or result["toolName"] != name
+                or errors.count(error) != 1
+                or errors.index(error) <= previous
+            ):
+                return ()
+            previous = errors.index(error)
+            failed.remove((call, name))
+            found.append(
+                Rejection(
+                    index=seen + len(found),
+                    response_id=identity,
+                    call_id=call,
+                    name=name,
+                )
+            )
+        return tuple(found)
+    except (IndexError, KeyError, TypeError, ValueError):
+        return ()
+
+
 def read_events(path: Path) -> Evidence:
     """Read one exported session. Events can arrive out of order."""
     digest = hashlib.sha256()
     malformed = duplicates = 0
     responses: list[str | None] = []
+    errors: list[TranscriptError] = []
+    sessions = set()
+    snapshot = None
+    completions = 0
     calls: dict[Key, tuple[datetime, str | None]] = {}
     results: dict[Key, _Result] = {}
     ambiguous: set[Key] = set()
@@ -179,14 +289,28 @@ def read_events(path: Path) -> Evidence:
                 if kind == "assistant.message" and source == "transcript":
                     message = _object(_object(event["data"])["message"])
                     responses.append(_text(message.get("responseId")))
+                    sessions.add(
+                        (_text(event.get("traceId")), _text(event.get("sessionId")))
+                    )
+                elif kind == "tool.result" and source == "transcript":
+                    message = _object(event["data"]).get("message")
+                    if isinstance(message, dict) and message.get("isError") is True:
+                        errors.append(
+                            (
+                                len(responses),
+                                _field(event, "traceId"),
+                                _field(event, "sessionId"),
+                                _field(message, "toolCallId"),
+                                _field(message, "toolName"),
+                            )
+                        )
+                elif kind == "model.completed" and source == "runtime":
+                    completions += 1
+                    snapshot = event
                 if source != "runtime" or kind not in ("tool.call", "tool.result"):
                     continue
                 data = _object(event["data"])
-                scope = (
-                    _field(event, "traceId"),
-                    _field(event, "sessionId"),
-                    _field(event, "runId"),
-                )
+                scope = _scope(event)
                 key = (scope, _field(data, "toolCallId"), _field(data, "name"))
                 at = datetime.fromisoformat(_field(event, "ts"))
                 if at.tzinfo is None:
@@ -284,4 +408,7 @@ def read_events(path: Path) -> Evidence:
         unmatched_results=len(results),
         response_ids=tuple(responses),
         tools=tuple(tools),
+        rejections=_rejections(snapshot, responses, errors, sessions, tools)
+        if snapshot and completions == 1 and not (malformed or duplicates or results)
+        else (),
     )

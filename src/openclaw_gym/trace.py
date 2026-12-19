@@ -231,6 +231,8 @@ class Trace(JsonRecord):
             "native": self.native.summary(self.turns) if self.native else None,
             "accounting": accounting(self.manifest, self.turns),
         }
+        if self.outcome.gateway_http_status is not None:
+            summary["gateway_http_status"] = self.outcome.gateway_http_status
         if self.manifest.evaluation:
             summary.update(
                 evaluation=self.manifest.evaluation.model_dump(),

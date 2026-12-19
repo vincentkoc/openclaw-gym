@@ -205,3 +205,99 @@ def test_failed_read_is_distinct_from_a_missing_result(tmp_path):
     summary = evidence.summary([])
     assert summary["calls"] == 2
     assert summary["failed_tools"] == summary["missing_results"] == 1
+
+
+def rejection():
+    key = "call_1|fc_1"
+    refused = {
+        "role": "assistant",
+        "responseId": "resp_1",
+        "content": [
+            {"type": "toolCall", "id": key, "name": "ls", "arguments": "private"}
+        ],
+    }
+    error = {"role": "toolResult", "toolName": "ls", "toolCallId": key, "isError": True}
+    finish = {"role": "assistant", "responseId": "resp_2"}
+    failed = event(2, key, "ls", details={}, success=False)
+    rows = [
+        event(1, key, "ls"),
+        failed,
+        dict(failed, source="transcript", data={"message": error.copy()}),
+        dict(
+            failed,
+            source="transcript",
+            type="assistant.message",
+            data={"message": finish},
+        ),
+        dict(
+            failed,
+            type="model.completed",
+            data={"messagesSnapshot": [refused, error, finish, "[Truncated]"]},
+        ),
+    ]
+    item = {"type": "function_call", "name": "ls", "id": "fc_1", "call_id": "call_1"}
+    turns = [
+        Turn(request={}, requested_ms=0, response={"id": "resp_1", "output": [item]}),
+        Turn(request={}, requested_ms=1, response={"id": "resp_2", "output": []}),
+    ]
+    return rows, turns
+
+
+def test_omitted_rejection_has_separate_native_evidence(tmp_path):
+    rows, turns = rejection()
+    native = read(tmp_path, *rows)
+    summary = native.summary(turns)
+    assert native.response_ids == ("resp_2",)
+    assert summary["assistant_messages"] == 1 and not summary["response_ids_match"]
+    assert summary["decision_ids_match"] and summary["snapshot_rejections"] == 1
+    assert not native.summary(turns[::-1])["decision_ids_match"]
+    assert "private" not in native.model_dump_json()
+    assert type(native).model_validate_json(native.model_dump_json()) == native
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "run",
+        "session",
+        "success",
+        "duplicate",
+        "missing",
+        "truncated",
+        "id",
+        "call",
+        "name",
+        "order",
+        "conflict",
+        "ambiguous",
+    ],
+)
+def test_incomplete_or_ambiguous_rejections_never_patch_an_id_gap(tmp_path, fault):
+    rows, turns = rejection()
+    snapshot = rows[-1]["data"]["messagesSnapshot"]
+    if fault == "run":
+        rows[-1]["runId"] = "other"
+    elif fault == "session":
+        rows[3]["sessionId"] = "other"
+    elif fault == "success":
+        rows[1]["data"]["success"] = True
+    elif fault == "duplicate":
+        rows.append(rows[0])
+    elif fault == "missing":
+        del rows[2]
+    elif fault == "truncated":
+        snapshot[1] = "[Truncated]"
+    elif fault == "id":
+        snapshot[0]["responseId"] = "other"
+    elif fault in ("call", "name"):
+        assert turns[0].response
+        turns[0].response["output"][0]["call_id" if fault == "call" else "name"] = (
+            "other"
+        )
+    elif fault == "order":
+        rows[2], rows[3] = rows[3], rows[2]
+    elif fault == "conflict":
+        snapshot[2] = {"role": "assistant", "responseId": "other"}
+    else:
+        rows.append(rows[-1])
+    assert not read(tmp_path, *rows).summary(turns)["decision_ids_match"]

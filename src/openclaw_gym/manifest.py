@@ -11,7 +11,7 @@ from harbor.models.task.config import EnvironmentConfig
 from harbor.models.task.task import Task
 from harbor.models.task.verifier_mode import resolve_effective_verifier_env_config
 from harbor.publisher.packager import Packager
-from pydantic import Field, PositiveInt, model_validator
+from pydantic import Field, PositiveInt, field_validator, model_validator
 
 from openclaw_gym._records import JsonRecord, Record
 
@@ -80,6 +80,7 @@ REFERENCE_EXPORTER = Exporter(
 
 
 ArtifactTransfer = Literal["safe-directory-modes-v1"]
+WorkspaceTool = Literal["apply_patch", "edit", "exec", "ls", "process", "read", "write"]
 EvaluationTransport = Literal["buffered-responses-to-sse", "incremental-sse"]
 EvaluationMode = Literal[
     "terminal-bench-2026-12-16", "terminal-bench-task-native-2026-12-16"
@@ -248,9 +249,23 @@ class Manifest(JsonRecord):
         exclude_if=lambda value: value is None,
     )
     model: Model
+    workspace_tools: tuple[WorkspaceTool, ...] | None = Field(
+        default=None, min_length=1, exclude_if=lambda value: value is None
+    )
     limits: Limits
     usd_per_million: Prices | None
     trials: tuple[TrialSpec, ...] = Field(min_length=1)
+
+    @field_validator("workspace_tools")
+    @classmethod
+    def ordered_tools(
+        cls, tools: tuple[WorkspaceTool, ...] | None
+    ) -> tuple[WorkspaceTool, ...] | None:
+        if tools is None:
+            return None
+        if len(set(tools)) != len(tools):
+            raise ValueError("workspace tools must be unique")
+        return tuple(sorted(tools))
 
     @model_validator(mode="after")
     def check_plan(self) -> Self:
@@ -259,6 +274,7 @@ class Manifest(JsonRecord):
                 raise ValueError("the Terminal-Bench mode is evaluation only")
             if (
                 self.openclaw != REFERENCE_OPENCLAW
+                or self.workspace_tools is not None
                 or self.evaluation.exporter != REFERENCE_EXPORTER
                 or self.node_version != "24.22.3"
                 or self.artifact_transfer != "safe-directory-modes-v1"
@@ -373,6 +389,10 @@ class Manifest(JsonRecord):
     def with_trials(self, *trials: TrialSpec) -> Self:
         """Replace the ordered trials and recheck split, identities and limits."""
         return self.model_validate({**self.model_dump(), "trials": trials})
+
+    def with_workspace_tools(self, *tools: WorkspaceTool) -> Self:
+        """Restrict OpenClaw's native registry and pin the selection in the plan."""
+        return self.model_validate({**self.model_dump(), "workspace_tools": tools})
 
     def trial(self, trial_id: str | None = None) -> TrialSpec:
         """Select a trial by ID. Omit the ID only for a single-trial plan."""

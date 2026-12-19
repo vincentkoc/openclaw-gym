@@ -52,6 +52,7 @@ GRADE = Outcome(status="graded", rewards={"reward": 1.0}, reward_valid=True)
         "duplicate",
         "truncated",
         "rejected",
+        "server_error",
         "no_usage",
         "no_id",
         "no_tier",
@@ -77,6 +78,8 @@ def test_host_policy_preserves_native_tools_and_closes_uncertain_requests(mode):
             (header.splitlines()[0], fields.get("authorization"), json.loads(raw))
         )
         code = "429 Too Many Requests" if mode == "rejected" else "200 OK"
+        if mode == "server_error":
+            code = "500 Internal Server Error"
         reply = dict(RESPONSE)
         if mode.startswith("no_"):
             reply.pop("service_tier" if mode == "no_tier" else mode[3:])
@@ -93,6 +96,8 @@ def test_host_policy_preserves_native_tools_and_closes_uncertain_requests(mode):
         elif mode == "incomplete":
             reply.update(status="incomplete")
         body = as_stream(reply)
+        if mode == "server_error":
+            body = b'{"error":"private provider diagnostics"}'
         content_type = "text/event-stream"
         if mode in ("json", "incomplete", "bad_cache_json"):
             body = json.dumps(reply).encode()
@@ -140,6 +145,13 @@ def test_host_policy_preserves_native_tools_and_closes_uncertain_requests(mode):
             )
         ]
         assert "test-only" not in env.turns[0].model_dump_json()
+        assert end.info and "private" not in end.info.model_dump_json()
+        if mode in ("rejected", "server_error"):
+            assert end.info.error_type == "HTTPStatusError"
+        assert end.info.gateway_http_status == {
+            "rejected": 429,
+            "server_error": 500,
+        }.get(mode)
         assert PLAN.model.resolved is None
         report = accounting(PLAN, env.turns)
         if mode in ("stream", "json"):

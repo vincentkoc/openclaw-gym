@@ -1,6 +1,7 @@
 import asyncio
 import json
 
+import pytest
 from harbor.models.trial.result import ExceptionInfo, TimingInfo
 from harbor.models.verifier.result import VerifierResult
 from harbor.trial.trial import Trial
@@ -13,6 +14,38 @@ from openclaw_gym.runtime import ObservedDocker
 
 PLAN = Manifest.practice()
 SPEC = PLAN.trials[0]
+
+
+def test_workspace_tools_are_enforced_by_the_native_registry(tmp_path):
+    assert "workspace_tools" not in PLAN.model_dump()
+    plan = PLAN.with_workspace_tools("write", "read")
+    assert plan.digest != PLAN.digest
+    assert plan.digest == PLAN.with_workspace_tools("read", "write").digest
+    assert Manifest.model_validate_json(plan.model_dump_json()) == plan
+    trial = asyncio.run(
+        Trial.create(HarborDriver(plan, SPEC, tmp_path / "unused", tmp_path).config())
+    )
+    try:
+        assert isinstance(trial.agent, PolicyAgent)
+        tools = trial.agent._build_full_openclaw_config()["tools"]
+        assert tools["allow"] == ["read", "write"]
+        assert tools["toolSearch"] is False
+        assert {"skills_read", "apply_patch", "message", "ask_user"} <= set(
+            tools["deny"]
+        )
+        assert not set(tools["allow"]).intersection(tools["deny"])
+    finally:
+        trial._close_logger_handler()
+
+
+@pytest.mark.parametrize(
+    "tools", [[], ["read", "read"], ["group:fs"], ["*"], ["browser"]]
+)
+def test_workspace_tools_are_explicit_and_nonempty(tools):
+    with pytest.raises(ValueError):
+        Manifest.model_validate_json(
+            json.dumps({**PLAN.model_dump(mode="json"), "workspace_tools": tools})
+        )
 
 
 def test_harbor_resolves_the_installed_agent_and_retains_raw_grades(

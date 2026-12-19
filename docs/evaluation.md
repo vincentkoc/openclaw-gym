@@ -23,6 +23,19 @@ Use the [practice plan](../src/openclaw_gym/practice.json) as a field reference.
 
 Each plan uses one model. For interleaved comparisons, run single-trial plans in the original order. Keep a separate runner for the reference harness and one budget ledger across all attempts.
 
+To compare tool sets, restrict the registry **before** starting OpenClaw. Filtering only the model request can leave hidden tools callable. For example, run these two plans in separate output directories.
+
+```python
+from openclaw_gym import Manifest
+
+base = Manifest.load("evaluation.json")
+tools = ("read", "write", "edit", "apply_patch", "exec", "process")
+base.with_workspace_tools(*tools, "ls").save("seven.json")
+base.with_workspace_tools(*tools).save("six.json")
+```
+
+The optional `workspace_tools` array accepts any nonempty subset of those seven names. Gym disables tool search and implicit skill reads. The choice changes the plan digest and may change the system prompt. `exec` can still run shell commands. Keep the task isolated. Omit the field for native defaults. The frozen Terminal-Bench profiles reject it.
+
 ## Try a public ShellBench task
 
 Install `openclaw-gym[huggingface]`. Pick a directory from the [20 public Harbor tasks](https://huggingface.co/datasets/OpenClaw/ShellBench/blob/e823fefcd509c7767df7f63b4733b9fb3df1b5aa/tasks.md). This example prepares a browser task with declared resources and no judge variables. It downloads files without starting Docker or calling a model.
@@ -111,6 +124,8 @@ The CLI prints one JSON summary per attempt. Open `$RUN/0001.json` for the first
 
 `Trace.load` checks the manifest, decision order, budgets and timing. The digest identifies the normalized inputs and trial order. It cannot authenticate a grade. Compare the original reward map, reward validity and termination separately.
 
+OpenClaw can omit an assistant message when it rejects an unknown tool. `native.response_ids_match` always checks the transcript alone. `native.decision_ids_match` also checks IDs from the runtime snapshot when a failed call, both tool results and the recorded action agree in order. `snapshot_rejections` counts those extra records. A missing or ambiguous snapshot leaves the gap unresolved. These diagnostics never change a grade or release tokens.
+
 ### Check shutdown
 
 Give Harbor time to stop after a deadline or signal. Saving the trace and removing environments can take longer than the deadline. A missing trace gives no proof of cleanup.
@@ -122,6 +137,8 @@ Give Harbor time to stop after a deadline or signal. Saving the trace and removi
 ### Reconcile usage
 
 Match every response ID to the gateway ledger in order. Check the actual model, served tier, token counts and settlement. **Never release a hold because a task passed.** Stop until you can explain any discrepancy.
+
+On an HTTP failure, `gateway_http_status` reports the status code without the URL or provider error body. Gym stops the rollout and holds the unanswered request. It never retries a failed generation.
 
 Before each decision Gym reserves the input allowance plus the output cap. Complete usage releases the unused portion. Missing usage holds the full reservation, even for a scripted policy. Inspect `trace.summary()["accounting"]` or call `accounting(plan, env.turns)` from `openclaw_gym.accounting`.
 
