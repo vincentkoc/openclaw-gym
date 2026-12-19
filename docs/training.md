@@ -2,7 +2,51 @@
 
 Start with the [inbox example](../README.md#try-it-without-docker). A policy tells the agent what to do next. A trainer uses the final score to improve that policy.
 
-Using Hugging Face? [Package the task](#share-a-harbor-task), [build a playable Space](#build-an-openenv-space) or [save decisions locally](#hugging-face-datasets).
+Try [computer use](#drive-a-browser-from-a-screenshot), [learn from a Dataset](#learn-from-hugging-face-rows) or [make preference pairs](#build-preference-pairs). All three examples run locally without a model or Docker.
+
+## Drive a browser from a screenshot
+
+Can a policy submit the right count without reading the page markup? The [computer use example](../examples/computer_use.py) renders Gym’s practice inventory on a [local page](../examples/fruit.html) in an offline Chrome tab. The policy looks for gold pixels in a screenshot. It can click the pears one by one or type the total.
+
+![The local inventory form shows three pears, a lime and a kiwi, with a count field and a Save count button.](computer-use.png)
+
+Use an installed copy of Google Chrome and pip 25.1 or later. From the checkout, run either policy.
+
+```sh
+python -m pip install --group browser .
+python examples/computer_use.py --mode click --screenshot runs/shelf.png
+python examples/computer_use.py --mode type --seed 42
+```
+
+Add `--show` to watch. Chrome handles the mouse and keyboard events in a fresh profile with an 840 × 412 viewport. Gym’s simulated write tool submits the saved number to the grader. Both commands should report `submitted 3 · reward 1.0`. Replace `pears(png)` with your own detector or change `--seed` to shuffle the cards.
+
+## Learn from Hugging Face rows
+
+Is one index good enough for both searches? [Learn two policies](../examples/learn_index.py) from 60 synthetic decisions in a local Hugging Face Dataset. The script joins each index choice to its final reward by episode ID. One policy picks the best index overall. The other chooses an index for each kind of query. Gymnasium tests both on a fresh inbox.
+
+```sh
+python -m pip install '.[gymnasium,huggingface]'
+python examples/learn_index.py
+```
+
+In one run the shared index favored sender searches. The mailbox reward rose from 0 to 0.9977 when the policy could pick a different index. The sender reward stayed at 0.9964. SQLite versions can affect scores.
+
+## Build preference pairs
+
+The [preference example](../examples/preferences.py) uses only synthetic training rewards. For each query, it pairs the best index with every strictly lower-scoring choice. Ties stay out. Each JSON line contains a `prompt`, a `chosen` statement and a `rejected` statement in [TRL’s preference format](https://huggingface.co/docs/trl/dataset_formats#preference).
+
+```sh
+python examples/preferences.py --output runs/index-pairs.jsonl
+```
+
+Inspect the pairs with the Hugging Face extra. This is a small format example with two distinct prompts. No training job starts.
+
+```python
+from datasets import load_dataset
+
+pairs = load_dataset("json", data_files="runs/index-pairs.jsonl", split="train")
+print(pairs[0])
+```
 
 ## Learn from a grade
 

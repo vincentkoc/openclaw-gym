@@ -27,6 +27,8 @@ jobs:
       - run: python -m pytest -q
         env:
           LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      - name: Check the computer use example in headless Chrome
+        run: python -m pytest -q tests/browser_smoke.py
       - name: Test the separate Prime Intellect client
         working-directory: integrations/prime
         env:

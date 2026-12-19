@@ -2,7 +2,7 @@
 
 # OpenClaw Gym
 
-Train and evaluate [OpenClaw](https://github.com/openclaw/openclaw) agents in Python. Each episode records the agent’s decisions, token usage and a reward for what it changed.
+Train and evaluate [OpenClaw](https://github.com/openclaw/openclaw) agents in Python. Score a change to the workspace, then inspect the tool calls and token usage behind it.
 
 [![Python 3.12+](docs/badges/python.svg)](pyproject.toml) [![Harbor 0.27.0](docs/badges/harbor.svg)](pyproject.toml) [![Sponsor Vincent on GitHub](docs/badges/sponsor.svg)](https://github.com/sponsors/vincentkoc)
 
@@ -40,7 +40,16 @@ python examples/terminal_bench.py --model "$MODEL" --output runs/logs.json
 openclaw-gym validate runs/logs.json --resolve-tasks
 ```
 
-Look for an empty `pending_registry_tasks` list. This task declares 1 CPU and 2 GiB. See the [frozen runtime requirements](docs/evaluation.md#frozen-terminal-bench-profile) before running it. Validation alone establishes no score or baseline parity.
+Look for an empty `pending_registry_tasks` list and the task’s declared 1 CPU and 2 GiB. The plan keeps `baseline_comparable` set to `false`. Check the [frozen runtime requirements](docs/evaluation.md#frozen-terminal-bench-profile) before running it.
+
+## More examples
+
+| Try it | What you’ll see | Python |
+| --- | --- | --- |
+| [Drive a browser](docs/training.md#drive-a-browser-from-a-screenshot) | Use a [screenshot](docs/computer-use.png) to click pears or type the count in Chrome. Gym grades the saved answer. | [computer_use.py](examples/computer_use.py) |
+| [Learn from 60 decisions](docs/training.md#learn-from-hugging-face-rows) | Learn from a synthetic Hugging Face Dataset and compare two policies in Gymnasium. | [learn_index.py](examples/learn_index.py) |
+| [Make preference pairs](docs/training.md#build-preference-pairs) | Turn synthetic rewards into `prompt`, `chosen` and `rejected` rows for TRL. | [preferences.py](examples/preferences.py) |
+| [Compare tool sets](docs/evaluation.md#compare-two-tool-sets) | Check two private traces and print rewards, request counts and tokens. | [compare_tools.py](examples/compare_tools.py) |
 
 ## Try it without Docker
 
@@ -84,6 +93,6 @@ openclaw-gym replay runs/inbox/0001.json
 
 [Inspect each decision](docs/training.md#collect-and-replay-runs) or [write your own policy](docs/training.md#supply-a-policy).
 
-[Gymnasium](docs/training.md#gymnasium) · [Hugging Face Datasets](docs/training.md#hugging-face-datasets) · [OpenEnv Space](docs/training.md#build-an-openenv-space) · [Prime Intellect](integrations/prime/README.md) · [Examples](examples) · [Contributing](CONTRIBUTING.md)
+[Gymnasium](docs/training.md#gymnasium) · [Hugging Face Datasets](docs/training.md#hugging-face-datasets) · [OpenEnv Space](docs/training.md#build-an-openenv-space) · [Prime Intellect](integrations/prime/README.md) · [Examples](examples) · [Releases](https://github.com/vincentkoc/openclaw-gym/releases) · [Contributing](CONTRIBUTING.md)
 
 [MIT license](LICENSE) for Gym, its examples and synthetic data. External benchmarks and dependencies keep their own terms.

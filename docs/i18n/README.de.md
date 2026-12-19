@@ -8,9 +8,13 @@ Trainiere [OpenClaw](https://github.com/openclaw/openclaw)-Agenten in Python und
 
 [English](../../README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · **Deutsch** · [Русский](README.ru.md)
 
-OpenClaw Gym ist eine Umgebung für bestärkendes Lernen mit Agenten, die Werkzeuge nutzen. Jeder Versuch, eine Aufgabe zu lösen, bildet eine Episode. In jedem Schritt entscheidet deine Strategie (Policy) anhand der Aufgabe und der bisherigen Werkzeugergebnisse, was der Agent als Nächstes tut. Sobald er fertig ist, prüft ein Programm die Änderungen im Arbeitsverzeichnis und gibt eine Belohnung zurück.
+## Braucht der Agent `ls`, um ein Webformular zu reparieren?
 
-Du kannst mit einer Python-Funktion und simulierten Werkzeugen beginnen und dieselbe Policy anschließend mit OpenClaw in einem Container ausführen. Sieh dir das gespeicherte Ablaufprotokoll an, um zu sehen, welche Dateien der Agent gelesen hat, was er geschrieben hat und wie das Prüfprogramm das Ergebnis bewertet hat.
+Im [ShellBench-Beispiel](../evaluation.md#compare-two-tool-sets) löste `qwen3-coder:30b` dieselbe Aufgabe zweimal. Mit `ls` brauchte der Agent 14 Modellanfragen, ohne `ls` nur 7. Das ist ein einzelnes Versuchspaar. Über `exec` konnte er weiterhin Dateien auflisten.
+
+Mit der [Terminal-Bench-Anleitung](../../README.md#check-a-terminal-bench-task) prüfst du eine feste Aufgabenversion in Harbor. Verwende Benchmarks und ihre Aufzeichnungen nur für die Auswertung.
+
+[Browser per Screenshot steuern](../training.md#drive-a-browser-from-a-screenshot) · [Aus Abfragen lernen](../training.md#learn-from-hugging-face-rows) · [Präferenzpaare erstellen](../training.md#build-preference-pairs)
 
 ## Ohne Docker ausprobieren
 
