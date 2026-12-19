@@ -2,7 +2,6 @@
 name = "openclaw-gym"
 version = "0.1.0"
 description = "Train and evaluate OpenClaw agents on Harbor tasks"
-readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
@@ -13,6 +12,39 @@ dependencies = [
     "pydantic>=2.14,<3",
     "referencing>=0.35,<1",
 ]
+
+[project.readme]
+content-type = "text/markdown"
+text = '''
+# OpenClaw Gym
+
+Train and evaluate agents with OpenClaw and Harbor. Try these two examples after installing the package with Python 3.12 or later. Both run offline without Docker or a model key.
+
+## Test a policy in memory
+
+The practice policy reads a fruit list, writes the number of pears and finishes the task. The simulator grades the answer.
+
+```python
+import asyncio
+import openclaw_gym as gym
+
+episode = gym.demo()
+result = asyncio.run(episode.rollout(gym.practice))
+print(f"{len(episode.turns)} decisions, reward {result.reward}")
+```
+
+Expect `3 decisions, reward 1.0`. Replace `gym.practice` with your own function that takes a Responses request and returns a completed response.
+
+## Learn a SQLite index
+
+```sh
+openclaw-gym demo sqlite
+```
+
+Compare five indexes on a synthetic inbox. The winning index earns a reward for reducing SQLite work while returning the same 20 messages in order.
+
+Run `openclaw-gym skill` for Gymnasium, Hugging Face Datasets, OpenEnv and Prime Intellect examples. The source archive also includes `examples/computer_use.py`, `examples/shellbench.py` and `examples/terminal_bench.py`. Keep benchmarks and their traces out of training.
+'''
 
 [project.optional-dependencies]
 gymnasium = ["anyio>=4,<5", "gymnasium>=1.4,<2"]
@@ -36,7 +68,7 @@ requires = ["uv_build>=0.13,<0.14"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
-source-include = ["examples/*.py", "examples/fruit.html"]
+source-include = ["README.md", "examples/*.py", "examples/fruit.html"]
 
 [tool.ruff.lint]
 extend-select = ["I", "UP", "B", "ASYNC"]
