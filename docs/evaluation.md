@@ -138,6 +138,8 @@ Give Harbor time to stop after a deadline or signal. Saving the trace and removi
 
 Match every response ID to the gateway ledger in order. Check the actual model, served tier, token counts and settlement. **Never release a hold because a task passed.** Stop until you can explain any discrepancy.
 
+On an HTTP failure, `gateway_http_status` reports the status code without the URL or provider error body. Gym stops the rollout and holds the unanswered request. It never retries a failed generation.
+
 Before each decision Gym reserves the input allowance plus the output cap. Complete usage releases the unused portion. Missing usage holds the full reservation, even for a scripted policy. Inspect `trace.summary()["accounting"]` or call `accounting(plan, env.turns)` from `openclaw_gym.accounting`.
 
 | Field | Meaning |

@@ -6,7 +6,7 @@ from copy import deepcopy
 from time import monotonic_ns
 from typing import Any, Literal, NamedTuple, Never, Self
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 
 from openclaw_gym._records import Record
 from openclaw_gym.accounting import Turn, response_charge
@@ -36,6 +36,9 @@ class Outcome(Record):
     rewards: dict[str, float] | None = None
     reward_valid: bool = False
     error_type: str | None = None
+    gateway_http_status: int | None = Field(
+        default=None, ge=100, le=999, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def require_grade(self) -> Self:
@@ -151,6 +154,7 @@ class Episode:
         self.outcome = None
         self._halt: Status | None = None
         self._policy_error: str | None = None
+        self._gateway_status: int | None = None
         self._charged = 0
         self._receipt_ids = set() if gateway is not None else None
         stream = (
@@ -197,12 +201,7 @@ class Episode:
                         return await asyncio.shield(self._task)
                     error = sample.exception()
                     if error is not None:
-                        self._halt = (
-                            "timeout"
-                            if isinstance(error, TimeoutError)
-                            else "policy_failed"
-                        )
-                        self._policy_error = type(error).__name__
+                        self._halt = self._policy_failure(error)
                         await self.close()
                         return self._task.result()
                     action = sample.result()
@@ -240,6 +239,14 @@ class Episode:
 
     def _ms(self) -> int:
         return (monotonic_ns() - self._start) // 1_000_000
+
+    def _policy_failure(self, error: BaseException) -> Status:
+        from openclaw_gym.gateway import GatewayHTTPError
+
+        self._policy_error = type(error).__name__
+        if isinstance(error, GatewayHTTPError):
+            self._gateway_status = error.status
+        return "timeout" if isinstance(error, TimeoutError) else "policy_failed"
 
     def _stop(self, status: Status) -> Never:
         self._halt = self._halt or status
@@ -301,6 +308,7 @@ class Episode:
                 update={
                     "status": self._halt,
                     "error_type": self._policy_error or result.error_type,
+                    "gateway_http_status": self._gateway_status,
                 }
             )
         key = self.trial.task.reward_key
@@ -334,8 +342,7 @@ class StreamingDecision:
         except StopEpisode:
             raise
         except (ValueError, RuntimeError, OSError) as exc:
-            env._policy_error = type(exc).__name__
-            env._stop("timeout" if isinstance(exc, TimeoutError) else "policy_failed")
+            env._stop(env._policy_failure(exc))
         env.turns[-1] = answered.model_copy(update={"answered_ms": env._ms()})
         env._charged += charge
         return response
