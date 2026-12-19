@@ -21,7 +21,7 @@ SLUG = "synthetic-inventory"
 ALLOCATION = Resources(cpus=2, memory_mb=4096, storage_mb=8192, gpus=0)
 
 
-def release(root, monkeypatch, *, legacy=False):
+def release(root, monkeypatch, *, legacy=False, slug=SLUG):
     config = """schema_version = "1.4"
 [task]
 name = "example/inventory"
@@ -41,8 +41,8 @@ AGENT_JUDGE_API_KEY = "${AGENT_JUDGE_API_KEY}"
         "tests/test.sh": "#!/bin/sh\nexit 1\n",
         "environment/Dockerfile": "FROM scratch\n",
     }
-    modes = {f"{SLUG}/{p}": p == "tests/test.sh" for p in files}
-    content = {f"tasks/{SLUG}/{p}": text for p, text in files.items()}
+    modes = {f"{slug}/{p}": p == "tests/test.sh" for p in files}
+    content = {f"tasks/{slug}/{p}": text for p, text in files.items()}
     content["task-modes.json"] = json.dumps(modes)
     inventory = {}
     for name, text in content.items():
