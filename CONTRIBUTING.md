@@ -89,7 +89,7 @@ cmp runs/x86_64.txt runs/aarch64.txt
 
 ## Release on GitHub and Hugging Face
 
-Pull requests build both wheels and source distributions. CI runs `twine check --strict` on all four files, so each package needs a readable project description. The [Prime README](integrations/prime/README.md) supplies the client description.
+Pull requests build both wheels and source distributions. CI runs `twine check --strict` on all four files, so each package needs a readable project description. The [Gym package description](pyproject.toml) has a short example that runs outside the checkout. The [Prime README](integrations/prime/README.md) supplies the client description. Use absolute links in both.
 
 In **Actions → Gym release → Run workflow**, select `main` and leave **Publish** off. This [preview](.github/workflows/publish.yml) builds both Python packages, [stages three Hub folders](docs/training.md#hugging-face-datasets) from the installed wheel, and grades the Docker Space. It creates a GitHub Actions artifact. Nothing goes to the Hub.
 

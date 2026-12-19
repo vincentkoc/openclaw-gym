@@ -1,9 +1,11 @@
 """Run the documented examples without allocating a container or calling a model."""
 
+import re
 import runpy
 import shutil
 import subprocess
 import sys
+from importlib.metadata import metadata
 from pathlib import Path
 
 import pytest
@@ -16,6 +18,17 @@ from openclaw_gym.trace import Environment
 from .test_shellbench import release
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+
+
+def test_installed_quickstart_needs_no_checkout(tmp_path):
+    description = metadata("openclaw-gym")["Description"]
+    assert not re.search(r"\]\((?![a-z]+:|#)", description)
+    snippet = re.search(r"```python\n(.+?)\n```", description, re.DOTALL)
+    assert snippet
+    output = subprocess.check_output(
+        [sys.executable, "-c", snippet[1]], cwd=tmp_path, text=True, timeout=30
+    )
+    assert output.strip() == "3 decisions, reward 1.0"
 
 
 def test_offline_example_from_an_empty_directory(tmp_path):
