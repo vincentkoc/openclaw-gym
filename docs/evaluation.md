@@ -23,6 +23,19 @@ Use the [practice plan](../src/openclaw_gym/practice.json) as a field reference.
 
 Each plan uses one model. For interleaved comparisons, run single-trial plans in the original order. Keep a separate runner for the reference harness and one budget ledger across all attempts.
 
+To compare tool sets, restrict the registry **before** starting OpenClaw. Filtering only the model request can leave hidden tools callable. For example, run these two plans in separate output directories.
+
+```python
+from openclaw_gym import Manifest
+
+base = Manifest.load("evaluation.json")
+tools = ("read", "write", "edit", "apply_patch", "exec", "process")
+base.with_workspace_tools(*tools, "ls").save("seven.json")
+base.with_workspace_tools(*tools).save("six.json")
+```
+
+The optional `workspace_tools` array accepts any nonempty subset of those seven names. Gym disables tool search and implicit skill reads. The choice changes the plan digest and may change the system prompt. `exec` can still run shell commands. Keep the task isolated. Omit the field for native defaults. The frozen Terminal-Bench profiles reject it.
+
 ## Try a public ShellBench task
 
 Install `openclaw-gym[huggingface]`. Pick a directory from the [20 public Harbor tasks](https://huggingface.co/datasets/OpenClaw/ShellBench/blob/e823fefcd509c7767df7f63b4733b9fb3df1b5aa/tasks.md). This example prepares a browser task with declared resources and no judge variables. It downloads files without starting Docker or calling a model.

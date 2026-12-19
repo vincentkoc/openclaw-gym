@@ -53,6 +53,7 @@ def test_explicit_frozen_mode_is_pinned_and_evaluation_only(mode):
     for key, value in (
         ("split", "train"),
         ("node_version", "24.25.0"),
+        ("workspace_tools", ["read"]),
         ("artifact_transfer", None),
         ("model.thinking", "low"),
         ("model.provider", "fixture"),

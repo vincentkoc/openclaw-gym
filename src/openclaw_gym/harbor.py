@@ -137,6 +137,13 @@ class HarborDriver:
         route = f"openai/{model.requested}"
         provider = {"apiKey": "local-gym", "baseUrl": "http://127.0.0.1/v1"}
         native: dict[str, object] = {"models": {"providers": {"openai": provider}}}
+        if tools := self.plan.workspace_tools:
+            # Native read and exec can imply skills_read and apply_patch. Tool
+            # search would also add a dispatcher outside the selected tools.
+            deny = ["skills_read"]
+            if "apply_patch" not in tools:
+                deny.append("apply_patch")
+            native["tools"] = {"allow": list(tools), "deny": deny, "toolSearch": False}
         environment = EnvironmentConfig(
             import_path="openclaw_gym.runtime:ObservedDocker", delete=True
         )
