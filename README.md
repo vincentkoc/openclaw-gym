@@ -23,6 +23,15 @@ python -m pip install .
 openclaw-gym demo sqlite
 ```
 
+The [OpenClaw skill](src/openclaw_gym/skills/openclaw-gym/SKILL.md) ships with Gym. Preview it with `openclaw-gym skill`. To install it in your trainer’s workspace, run these commands with the virtual environment active.
+
+```sh
+openclaw skills install "$(openclaw-gym skill --path)"
+openclaw skills info openclaw-gym
+```
+
+Try asking “Use OpenClaw Gym to run the SQLite demo and explain why the winning index worked.” OpenClaw needs `openclaw-gym` on its `PATH`. Keep the skill out of workspaces you score.
+
 ## Example: choosing a SQLite index
 
 **50,000 messages. One index.** Which index would you add to fetch the 20 newest unread messages in a mailbox? The best index for a sender search can score zero here.

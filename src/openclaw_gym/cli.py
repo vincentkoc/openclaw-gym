@@ -137,6 +137,13 @@ def _sqlite_demo(args: argparse.Namespace) -> int:
 
 
 def _dispatch(args: argparse.Namespace) -> int:
+    if args.command == "skill":
+        directory = Path(__file__).with_name("skills") / "openclaw-gym"
+        if args.path:
+            print(directory)
+        else:
+            print((directory / "SKILL.md").read_text(encoding="utf-8"), end="")
+        return 0
     if args.command == "demo":
         if args.example == "sqlite":
             return _sqlite_demo(args)
@@ -246,6 +253,14 @@ def _dispatch(args: argparse.Namespace) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(prog="openclaw-gym")
     commands = parser.add_subparsers(dest="command", required=True)
+    skill = commands.add_parser(
+        "skill", help="read the bundled OpenClaw training skill"
+    )
+    skill.add_argument(
+        "--path",
+        action="store_true",
+        help="print the directory for openclaw skills install",
+    )
     example = commands.add_parser(
         "demo",
         help="run 'demo sqlite' to tune an inbox query or 'demo' for the fruit task",

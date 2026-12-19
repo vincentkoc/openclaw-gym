@@ -1,7 +1,10 @@
 import json
 import shutil
 import subprocess
+import sys
+from pathlib import Path
 
+import yaml
 from harbor.publisher.packager import Packager
 
 from openclaw_gym.accounting import Turn
@@ -17,6 +20,29 @@ def cli(*args):
     return subprocess.run(
         ["openclaw-gym", *args], check=False, capture_output=True, text=True, timeout=60
     )
+
+
+def test_installed_skill_is_self_contained_and_runs_its_gymnasium_example(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    path = cli("skill", "--path")
+    guide = cli("skill")
+    assert path.returncode == guide.returncode == 0, path.stderr + guide.stderr
+    directory = Path(path.stdout.strip())
+    assert directory.is_absolute()
+    assert guide.stdout == (directory / "SKILL.md").read_text(encoding="utf-8")
+    _, header, body = guide.stdout.split("---\n", 2)
+    skill = yaml.safe_load(header)
+    assert skill["name"] == directory.name == "openclaw-gym"
+    assert skill["metadata"]["openclaw"]["requires"]["bins"] == ["openclaw-gym"]
+
+    example = body.split("```python\n", 1)[1].split("\n```", 1)[0]
+    result = subprocess.check_output(
+        [sys.executable, "-c", example], text=True, timeout=30
+    )
+    assert result.strip() == "graded 1.0"
+    assert not list(tmp_path.iterdir())
 
 
 def test_installed_demo_shows_the_write_and_reward_without_creating_files(
