@@ -124,6 +124,8 @@ The CLI prints one JSON summary per attempt. Open `$RUN/0001.json` for the first
 
 `Trace.load` checks the manifest, decision order, budgets and timing. The digest identifies the normalized inputs and trial order. It cannot authenticate a grade. Compare the original reward map, reward validity and termination separately.
 
+OpenClaw can omit an assistant message when it rejects an unknown tool. `native.response_ids_match` always checks the transcript alone. `native.decision_ids_match` also checks IDs from the runtime snapshot when a failed call, both tool results and the recorded action agree in order. `snapshot_rejections` counts those extra records. A missing or ambiguous snapshot leaves the gap unresolved. These diagnostics never change a grade or release tokens.
+
 ### Check shutdown
 
 Give Harbor time to stop after a deadline or signal. Saving the trace and removing environments can take longer than the deadline. A missing trace gives no proof of cleanup.
