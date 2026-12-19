@@ -58,6 +58,38 @@ For the 15 tasks without resource declarations, supply CPU, memory and storage e
 
 Keep these files and traces private and evaluation-only. The [dataset card](https://huggingface.co/datasets/OpenClaw/ShellBench) provides no license for redistribution. Gym's MIT license covers Gym's own work.
 
+### Compare two tool sets
+
+The [ShellBench example](../examples/shellbench.py) builds two evaluation plans for the browser form task. They differ only in whether OpenClaw registers `ls`. To repeat the setup offline, add `--snapshot runs/browser` and choose a fresh output directory.
+
+```sh
+python examples/shellbench.py --output runs/browser
+```
+
+The README reports one cold start per plan on a previously attempted task. We selected the seven-tool policy on separate synthetic tasks before evaluation. The six-tool run used fewer tokens here. One pair cannot tell you how often that will happen.
+
+| Input | Recorded value |
+| --- | --- |
+| Gym and agent | [Gym revision](https://github.com/vincentkoc/openclaw-gym/commit/fb837a0521802d2a1f06597905351d03f7f2d700), OpenClaw `2026.11.5`, Node `24.22.3` |
+| Model | Ollama `0.40.18`, 32,768-token context, `qwen3-coder:30b` |
+| Model digest | `15c77295170f2482d8743e86c8bc87b3512da5dab43a95c41a16522f1c73e6d9` |
+| Task image ID | `sha256:1123200d0c6b1bcb8ef3bdfff674a0d2f1d21e398198a1e017e078112b4c99db` |
+
+To **run** an attempt, check the [worker](#check-the-worker) and [local Ollama setup](#try-local-ollama-with-structured-actions) first. Use [the practice tarball](../README.md#run-it-with-openclaw). Leave `OPENCLAW_GYM_TOKEN_1` unset. Start with `seven`.
+
+```sh
+arm=seven
+openclaw-gym run "runs/browser/$arm.json" --tasks-dir runs/browser/tasks \
+  --package openclaw-2026.11.5.tgz --gateway http://127.0.0.1:11434/v1/responses \
+  --output "runs/$arm"
+```
+
+Check [cleanup](#check-shutdown) and [usage](#reconcile-usage) before repeating the block with `arm=six` and the same initial model state. The [comparison script](../examples/compare_tools.py) reads both private traces locally. It checks the plans, grades, usage, served model and tier, recorded images, resources and project cleanup before printing counts. Check the model digest separately because a model tag can change.
+
+```sh
+python examples/compare_tools.py runs/seven/0001.json runs/six/0001.json
+```
+
 ## Check the worker
 
 Use an isolated Linux or macOS worker with Docker Compose v2. Allow access to the task image and npm dependencies. Check actual CPU, memory and disk limits on the worker. Harbor's Docker backend does not enforce the storage declaration.
@@ -186,7 +218,9 @@ Tool intervals can overlap. A successful poll can report a failed command. The e
 
 **Keep these results separate from the reference harness.** Both transports report `baseline_comparable: false` in validation, summaries and replay. Neither a fixture pass nor a matching plan proves score, billing or timing parity.
 
-Start with an approved evaluation plan. This Python example writes a new plan without running it.
+For one concrete task, follow the [log summary example](../README.md#check-a-terminal-bench-task). The [Terminal-Bench 2.0 dataset](https://hub.harborframework.com/orgs/terminal-bench/datasets/terminal-bench-2) at Harbor revision 1 pins an earlier version of `log-summary-date-ranges` than the standalone task’s latest release. The example uses the dataset’s exact task digest, task-native resources and incremental streaming. Set `PLAN=runs/logs.json` for the package checks below.
+
+To reuse an approved evaluation plan instead, this Python example writes a new plan without running it.
 
 ```python
 import openclaw_gym as gym
@@ -210,7 +244,7 @@ Choose one resource policy. Keep each task's original storage declaration.
 - `terminal-bench-2026-12-16` requires the task to declare 2 CPUs and 4,096 MiB for the agent. A separate verifier gets the same limits even if it declares only one CPU. If the agent declares different limits, keep the original task and plan declarations and use the task-native profile.
 - `terminal-bench-task-native-2026-12-16` uses each phase's declared CPU and memory limits. It changes the manifest digest. Keep the two sets of results separate.
 
-Set `PLAN` to `frozen.json`, `PACKAGE` to the original OpenClaw tarball and `EXPORTER` to the family exporter tarball. Set `RUN` to a new private directory. Use the [gateway](#connect-a-gateway) and worker settings above.
+Set `PLAN` to the file you created, `PACKAGE` to the original OpenClaw tarball and `EXPORTER` to the family exporter tarball. Set `RUN` to a new private directory. Use the [gateway](#connect-a-gateway) and worker settings above.
 
 ```sh
 openclaw-gym validate "$PLAN" --package "$PACKAGE" \
