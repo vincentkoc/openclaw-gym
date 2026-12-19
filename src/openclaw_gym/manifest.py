@@ -112,6 +112,9 @@ class Model(Record):
     resolved: ModelId | None
     thinking: Literal["off", "minimal", "low", "medium", "high", "xhigh"]
     service_tier: Literal["default", "priority", "flex"] | None
+    action_format: Literal["ollama-json-v1"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class Prices(Record):
@@ -269,6 +272,17 @@ class Manifest(JsonRecord):
 
     @model_validator(mode="after")
     def check_plan(self) -> Self:
+        if self.model.action_format and (
+            not self.workspace_tools
+            or self.model.provider != "ollama"
+            or self.model.resolved != self.model.requested
+            or self.model.requested.lower().endswith((":cloud", "-cloud"))
+            or self.model.thinking != "off"
+            or self.model.service_tier is not None
+        ):
+            raise ValueError(
+                "ollama-json-v1 requires workspace tools and a pinned local Ollama model with thinking off and no tier"
+            )
         if self.evaluation:
             if self.split != "evaluation":
                 raise ValueError("the Terminal-Bench mode is evaluation only")
@@ -339,6 +353,7 @@ class Manifest(JsonRecord):
         usd_per_million: Prices | None = None,
         node_version: str | None = None,
         artifact_transfer: ArtifactTransfer | None = None,
+        workspace_tools: tuple[WorkspaceTool, ...] | None = None,
     ) -> Self:
         """Start a training plan with explicit task, build, model and budget inputs."""
         return cls(
@@ -352,6 +367,7 @@ class Manifest(JsonRecord):
             usd_per_million=usd_per_million,
             node_version=node_version,
             artifact_transfer=artifact_transfer,
+            workspace_tools=workspace_tools,
         )
 
     @classmethod

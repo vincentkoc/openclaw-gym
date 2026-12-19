@@ -201,6 +201,10 @@ class ResponsesPolicy:
         self._url = url
         self._token = token
 
+    @property
+    def tokenless_loopback(self) -> bool:
+        return self._url.host in ("127.0.0.1", "::1") and not self._token
+
     @asynccontextmanager
     async def _request(self, observation: Payload) -> AsyncGenerator[httpx.Response]:
         headers = {
