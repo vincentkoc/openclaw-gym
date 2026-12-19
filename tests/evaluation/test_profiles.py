@@ -57,6 +57,7 @@ def test_explicit_frozen_mode_is_pinned_and_evaluation_only(mode):
         ("artifact_transfer", None),
         ("model.thinking", "low"),
         ("model.provider", "fixture"),
+        ("model.action_format", "ollama-json-v1"),
         ("model.service_tier", "default"),
         ("openclaw.digest", "sha256:" + "0" * 64),
         ("evaluation.exporter.commit", "a" * 40),

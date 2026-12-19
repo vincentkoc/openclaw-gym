@@ -135,6 +135,12 @@ class Episode:
         from openclaw_gym.harbor import HarborDriver
 
         gateway = policy if isinstance(policy, ResponsesPolicy) else None
+        if self.plan.model.action_format and (
+            gateway is None or not gateway.tokenless_loopback
+        ):
+            raise ValueError(
+                "ollama-json-v1 requires a token-free loopback Responses policy"
+            )
         if self.plan.incremental and gateway is None:
             raise ValueError(
                 "incremental evaluation requires a Responses gateway rollout"
@@ -181,6 +187,12 @@ class Episode:
         """Drive one episode. Use async policies for I/O so deadlines can cancel them."""
 
         async def sample_action(request: Payload) -> Payload:
+            if self.plan.model.action_format:
+                from openclaw_gym._ollama import decide
+                from openclaw_gym.gateway import ResponsesPolicy
+
+                assert isinstance(policy, ResponsesPolicy) and self.plan.workspace_tools
+                return await decide(policy, request, self.plan.workspace_tools)
             action = policy(request)
             return await action if isinstance(action, Awaitable) else action
 

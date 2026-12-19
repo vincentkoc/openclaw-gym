@@ -85,6 +85,8 @@ class Trace(JsonRecord):
     def check_trace(self) -> Self:
         if self.manifest.digest != self.manifest_digest:
             raise ValueError("trace manifest digest mismatch")
+        if self.manifest.model.action_format and not self.gateway_receipts:
+            raise ValueError("structured actions require gateway receipts")
         if self.manifest.evaluation:
             if not self.family_export or (self.family_export == "complete") != (
                 self.native is not None

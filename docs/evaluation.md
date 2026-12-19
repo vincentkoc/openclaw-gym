@@ -79,6 +79,24 @@ Set `RESPONSES_URL` to a full URL ending in `/responses` or `/v1/responses`. Use
 
 For authentication, supply one host-only token per trial in order, starting with `OPENCLAW_GYM_TOKEN_1`. The CLI removes these variables before Harbor starts. An unset variable omits the authorization header. The agent uses a loopback endpoint. Keep provider credentials on the host.
 
+### Try local Ollama with structured actions
+
+If a model emits malformed tool markup, try `ollama-json-v1` in a separate plan. Use a local model with [structured outputs](https://docs.ollama.com/capabilities/structured-outputs) and an Ollama server started with `OLLAMA_NO_CLOUD=1`. Set `RESPONSES_URL` to its loopback endpoint, for example `http://127.0.0.1:11434/v1/responses`. Leave trial tokens unset. Check the model digest and context length on the server.
+
+Add the following fields to a general plan, then validate and run it as below.
+
+```json
+{
+  "workspace_tools": ["read", "write", "edit", "apply_patch", "exec", "process"],
+  "model": {
+    "provider": "ollama", "requested": "qwen3-coder:30b", "resolved": "qwen3-coder:30b",
+    "thinking": "off", "service_tier": null, "action_format": "ollama-json-v1"
+  }
+}
+```
+
+Gym appends the tool descriptions to the native system message and requests one JSON action at temperature zero. It validates the choice and arguments, then maps the reply to an OpenClaw call or final message. The trace keeps the native observation, translated action and original receipt ID, model, tier and usage. A bad generation stops the run with a hold. Compare arms using the same action format. This adapter changes the prompt and decoding and cannot be used for frozen Terminal-Bench runs.
+
 <details>
 <summary>Request, streaming and receipt checks</summary>
 
