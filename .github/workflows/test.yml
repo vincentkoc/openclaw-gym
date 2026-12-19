@@ -20,6 +20,7 @@ jobs:
           dist="$RUNNER_TEMP/dist"
           uv build --out-dir "$dist"
           uv build integrations/prime --out-dir "$dist"
+          uvx --from 'twine==7.0.0' twine check --strict "$dist"/*.whl "$dist"/*.tar.gz
           wheel=("$dist"/openclaw_gym-*.whl)
           python -m pip install --group dev "${wheel[0]}[gymnasium,huggingface,openenv]"
           python -m pip check
