@@ -4,7 +4,9 @@ This plugin exposes one OpenClaw training plan as a [Verifiers v1](https://docs.
 
 ## Start a worker
 
-Use the [OpenEnv worker](../../docs/training.md#hugging-face-openenv) and the plugin on the same trusted, isolated host. Keep them in separate Python environments. Verifiers 0.5.1 and Harbor 0.27.0 need conflicting versions of MCP. Run these commands from the repository root. Set `PLAN` to a one-trial training manifest, `PACKAGE` to the corresponding OpenClaw tarball and `RUN` to a fresh directory. Use the verified model ID, provider and output cap in the manifest. Keep benchmarks in evaluation plans.
+Use the [OpenEnv worker](https://github.com/vincentkoc/openclaw-gym/blob/main/docs/training.md#hugging-face-openenv) and the plugin on the same trusted, isolated host. Keep them in separate Python environments. Verifiers 0.5.1 and Harbor 0.27.0 need conflicting versions of MCP.
+
+Run these commands from the root of an [OpenClaw Gym checkout](https://github.com/vincentkoc/openclaw-gym). Set `PLAN` to a one-trial training manifest, `PACKAGE` to the corresponding OpenClaw tarball and `RUN` to a fresh directory. Use the verified model ID, provider and output cap in the manifest. Keep benchmarks in evaluation plans.
 
 ```sh
 umask 077
