@@ -15,12 +15,12 @@ class UncertainResponse(ValueError):
     """The gateway did not deliver a complete, attributable usage receipt."""
 
 
-class GatewayHTTPError(UncertainResponse):
-    """Carry only the status. Provider bodies and URLs can contain private data."""
-
-    def __init__(self, status: int):
-        self.status = status
-        super().__init__(f"gateway returned HTTP {status}")
+def http_status(error: BaseException) -> int | None:
+    """Both transports keep their original exceptions. Record only the status."""
+    cause = error.__cause__ if isinstance(error, UncertainResponse) else error
+    return (
+        cause.response.status_code if isinstance(cause, httpx.HTTPStatusError) else None
+    )
 
 
 # Bound both an unfinished SSE record and the withheld completion/trailer.
@@ -220,8 +220,7 @@ class ResponsesPolicy:
                 "POST", self._url, headers=headers, json={**observation, "store": False}
             ) as result,
         ):
-            if not result.is_success:
-                raise GatewayHTTPError(result.status_code)
+            result.raise_for_status()
             yield result
 
     async def stream(self, observation: Payload, send: Send) -> tuple[Payload, bytes]:

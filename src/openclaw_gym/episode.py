@@ -241,11 +241,11 @@ class Episode:
         return (monotonic_ns() - self._start) // 1_000_000
 
     def _policy_failure(self, error: BaseException) -> Status:
-        from openclaw_gym.gateway import GatewayHTTPError
+        from openclaw_gym.gateway import http_status
 
         self._policy_error = type(error).__name__
-        if isinstance(error, GatewayHTTPError):
-            self._gateway_status = error.status
+        if self.uses_gateway:
+            self._gateway_status = http_status(error)
         return "timeout" if isinstance(error, TimeoutError) else "policy_failed"
 
     def _stop(self, status: Status) -> Never:

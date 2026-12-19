@@ -146,6 +146,8 @@ def test_host_policy_preserves_native_tools_and_closes_uncertain_requests(mode):
         ]
         assert "test-only" not in env.turns[0].model_dump_json()
         assert end.info and "private" not in end.info.model_dump_json()
+        if mode in ("rejected", "server_error"):
+            assert end.info.error_type == "HTTPStatusError"
         assert end.info.gateway_http_status == {
             "rejected": 429,
             "server_error": 500,

@@ -60,15 +60,18 @@ def test_incremental_plans_cannot_use_the_trainer_or_a_buffered_policy():
     assert prepare_request(p, request, 0, 0) == "invalid_request"
 
 
-async def receive_request(reader, writer):
+async def receive_request(reader, writer, *, failure=False):
     headers = await reader.readuntil(b"\r\n\r\n")
     length = int(headers.lower().split(b"content-length: ")[1].split(b"\r\n")[0])
     request = json.loads(await reader.readexactly(length))
     assert request["stream"] and request["service_tier"] == "priority"
     assert request["max_output_tokens"] == 16384 and request["store"] is False
-    writer.write(
-        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
-    )
+    if failure:
+        writer.write(b"HTTP/1.1 503 Unavailable\r\nConnection: close\r\n\r\nprivate")
+    else:
+        writer.write(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+        )
     return int(request["input"])
 
 
@@ -230,7 +233,7 @@ def test_js_consumes_each_raw_delta_before_upstream_completes(tmp_path, monkeypa
 
 
 @pytest.mark.parametrize(
-    "fault", ["cancel", "disconnect", "bad-usage", "over-budget", "duplicate"]
+    "fault", ["cancel", "disconnect", "bad-usage", "over-budget", "duplicate", "http"]
 )
 def test_interruption_holds_the_turn_and_cleans_up_both_peers(
     tmp_path, monkeypatch, fault
@@ -242,8 +245,10 @@ def test_interruption_holds_the_turn_and_cleans_up_both_peers(
 
     async def serve(reader, writer):
         try:
-            await receive_request(reader, writer)
+            await receive_request(reader, writer, failure=fault == "http")
             started.set()
+            if fault == "http":
+                return
             if fault != "cancel":
                 writer.write(prefix(1))
             if fault in ("disconnect", "cancel"):
@@ -300,6 +305,10 @@ def test_interruption_holds_the_turn_and_cleans_up_both_peers(
         "disconnect": "agent_failed",
         "over-budget": "budget_exhausted",
     }.get(fault, "policy_failed")
+    if fault == "http":
+        assert episode.outcome.error_type == "UncertainResponse"
+        assert episode.outcome.gateway_http_status == 503
+        assert "private" not in episode.outcome.model_dump_json()
     assert len(episode.turns) == 1 and episode.turns[0].response is None
     assert accounting(episode.plan, episode.turns)["held_tokens"] == 1_066_384
     assert not list(tmp_path.glob("request-*.json")) and not list(
