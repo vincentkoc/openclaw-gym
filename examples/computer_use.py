@@ -21,9 +21,13 @@ SHELF_Y = 242
 def pears(png: bytes) -> list[int]:
     """Locate the gold fruit along a horizontal line through the five cards."""
     image = Image.open(BytesIO(png)).convert("RGB")
+    line = image.crop((0, SHELF_Y, image.width, SHELF_Y + 1)).tobytes()
 
     def gold(x: int) -> bool:
-        return image.getpixel((x, SHELF_Y)) == (239, 180, 55)
+        # Color profiles change exact channel values. Pears stay redder than
+        # limes, brighter than kiwi skins and more saturated than the cards.
+        red, green, blue = line[3 * x : 3 * x + 3]
+        return red > 190 and red - green > 25 and green - blue > 55
 
     stripes = groupby(range(image.width), key=gold)
     return [round(mean(pixels)) for is_pear, pixels in stripes if is_pear]
