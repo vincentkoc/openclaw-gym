@@ -3,6 +3,7 @@
 import hashlib
 import os
 import subprocess
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 from zipfile import ZipFile
@@ -22,7 +23,8 @@ def release(monkeypatch):
     monkeypatch.setenv("HF_ENVIRONMENT_ID", "example/tasks")
     monkeypatch.setenv("HF_TRANSITIONS_ID", "example/rows")
     monkeypatch.setenv("HF_SPACE_ID", "example/demo")
-    monkeypatch.delenv("HF_OIDC_RESOURCE", raising=False)
+    # Track the absent key too: publish assigns it directly for each target.
+    monkeypatch.setenv("HF_OIDC_RESOURCE", "")
     return hub_release
 
 
@@ -202,27 +204,70 @@ def test_hub_write_requires_explicit_opt_in_after_read_only_preview(workflow):
     assert publish["permissions"] == {"contents": "read", "id-token": "write"}
 
 
-def test_release_check_rejects_other_commits_drafts_and_changed_assets(
-    release, workflow, tmp_path
+def test_pypi_write_is_independent_and_requires_explicit_main_opt_in(workflow):
+    dispatch = workflow["on"]["workflow_dispatch"]
+    assert dispatch["inputs"]["publish_pypi"]["default"] == "false"
+    publish = workflow["jobs"]["pypi"]
+    assert publish["if"] == "inputs.publish_pypi && github.ref == 'refs/heads/main'"
+    assert publish["needs"] == "prepare" and publish["environment"] == "pypi"
+    assert publish["permissions"] == {"contents": "read", "id-token": "write"}
+    action = publish["steps"][-1]
+    assert action["uses"] == (
+        "pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086"
+    )
+    assert action["with"] == {"packages-dir": "pypi-dist/"}
+    assert not any("continue-on-error" in step for step in publish["steps"])
+
+
+def test_release_versions_stay_aligned(release):
+    version = release.project(release.ROOT)["version"]
+    assert release.project(release.ROOT / "integrations/prime")["version"] == version
+    assets = release.ROOT / "src/openclaw_gym/space_assets"
+    assert (
+        tomllib.loads((assets / "project.toml").read_text())["project"]["version"]
+        == version
+    )
+    spec = yaml.load((assets / "openenv.yaml.in").read_text(), Loader=yaml.BaseLoader)
+    assert spec["version"] == version
+    assert (
+        f'org.opencontainers.image.version="{version}"'
+        in (assets / "Dockerfile").read_text()
+    )
+
+
+@pytest.mark.parametrize("job", ["publish", "pypi"])
+def test_release_gate_and_pypi_selection_reject_unapproved_inputs(
+    release, workflow, tmp_path, job
 ):
-    steps = workflow["jobs"]["publish"]["steps"]
+    steps = workflow["jobs"][job]["steps"]
     gate = next(s for s in steps if "actions/github-script@" in s.get("uses", ""))
     assets = tmp_path / "release"
     assets.mkdir()
-    (assets / release.ARCHIVE).write_bytes(b"reviewed")
-    # Exercise the workflow's actual GitHub script with local API replies.
+    for package in ("openclaw_gym", "openclaw_gym_prime"):
+        for suffix in ("-py3-none-any.whl", ".tar.gz"):
+            name = f"{package}-1.0.0{suffix}"
+            (assets / name).write_bytes(name.encode())
+    (assets / "REVISION").write_text(os.environ["GITHUB_SHA"] + "\n")
+    (assets / "SHA256SUMS").write_bytes(b"reviewed checksums")
+    (assets / release.ARCHIVE).write_bytes(b"reviewed archive")
+    # Execute the actual workflow gate and selection, including the shared module.
     subprocess.run(
         [
             "node",
             "-e",
-            """
+            r"""
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const path = require("node:path");
 const {createHash} = require("node:crypto");
+const {createRequire} = require("node:module");
 const sha = process.env.GITHUB_SHA;
-const hash = createHash("sha256").update("reviewed").digest("hex");
-const asset = {name: "openclaw-gym-hub.zip", state: "uploaded", digest: "sha256:" + hash};
-const release = {draft: false, tag_name: process.env.TAG, assets: [asset]};
+const directory = path.join(process.env.RUNNER_TEMP, "release");
+const assets = fs.readdirSync(directory).map(name => ({
+  name, state: "uploaded",
+  digest: "sha256:" + createHash("sha256").update(fs.readFileSync(path.join(directory, name))).digest("hex")
+}));
+const release = {draft: false, prerelease: false, tag_name: process.env.TAG, assets};
 const commit = {sha};
 const github = {rest: {repos: {
   async getCommit({ref}) {
@@ -236,26 +281,75 @@ const github = {rest: {repos: {
 }}};
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
 const verify = new AsyncFunction("require", "github", "context", fs.readFileSync(0, "utf8"));
-const check = () => verify(require, github, {repo: {}, sha});
+const check = async () => {
+  await verify(createRequire(process.env.REPO_ROOT + "/package.json"), github, {repo: {}, sha});
+  if (process.env.JOB === "pypi") {
+    assert.deepEqual(fs.readdirSync("pypi-dist").sort(), assets.map(a => a.name).filter(n => /whl$|tar.gz$/.test(n)).sort());
+    for (const name of fs.readdirSync("pypi-dist")) {
+      assert.deepEqual(fs.readFileSync(path.join("pypi-dist", name)), fs.readFileSync(path.join(directory, name)));
+    }
+    fs.rmSync("pypi-dist", {recursive: true});
+  } else {
+    assert.equal(fs.existsSync("pypi-dist"), false);
+  }
+};
+const reject = async pattern => {
+  await assert.rejects(check, pattern);
+  assert.equal(fs.existsSync("pypi-dist"), false);
+};
 (async () => {
   await check();
   commit.sha = "b".repeat(40);
-  await assert.rejects(check, /reviewed/);
+  await reject(/reviewed/);
   commit.sha = sha;
   release.draft = true;
-  await assert.rejects(check, /reviewed/);
+  await reject(/reviewed/);
   release.draft = false;
+  release.tag_name = "v0.1.0";
+  await reject(/reviewed/);
+  release.tag_name = process.env.TAG;
   release.assets = [];
-  await assert.rejects(check, /asset/);
-  release.assets = [{...asset, digest: "sha256:different"}];
-  await assert.rejects(check, /asset/);
+  await reject(/asset/);
+  release.assets = [...assets, {name: "unapproved.whl", state: "uploaded"}];
+  await reject(/seven/);
+  release.assets = assets.map(a => ({...a, digest: "sha256:different"}));
+  await reject(/asset/);
+  release.assets = assets.map(a => ({...a, state: "new"}));
+  await reject(/asset/);
+  release.assets = assets;
+  const revision = path.join(directory, "REVISION");
+  fs.writeFileSync(revision, "b".repeat(40) + "\n");
+  await reject(/REVISION/);
+  fs.writeFileSync(revision, sha + "\n");
+  const archive = path.join(directory, "openclaw-gym-hub.zip");
+  const original = fs.readFileSync(archive);
+  fs.unlinkSync(archive);
+  await reject(/seven/);
+  fs.writeFileSync(archive, original);
+  const extra = path.join(directory, "unrelated-1.0.0-py3-none-any.whl");
+  fs.writeFileSync(extra, "unapproved");
+  await reject(/seven/);
+  fs.unlinkSync(extra);
+  release.prerelease = true;
+  if (process.env.JOB === "pypi") {
+    await reject(/stable/);
+    release.prerelease = false;
+    process.env.TAG = "v1.0.0rc1";
+    release.tag_name = process.env.TAG;
+    await reject(/stable/);
+  } else {
+    await check();
+  }
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """,
         ],
+        cwd=tmp_path,
         env={
             "PATH": os.environ["PATH"],
             "RUNNER_TEMP": str(tmp_path),
-            "TAG": "v0.1.0",
+            "REPO_ROOT": str(release.ROOT),
+            "TAG": "v1.0.0",
+            "JOB": job,
             "GITHUB_SHA": os.environ["GITHUB_SHA"],
         },
         text=True,

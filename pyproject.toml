@@ -1,6 +1,6 @@
 [project]
 name = "openclaw-gym"
-version = "0.1.0"
+version = "1.0.0"
 description = "Train and evaluate OpenClaw agents on Harbor tasks"
 license = "MIT"
 license-files = ["LICENSE"]

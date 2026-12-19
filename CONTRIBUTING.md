@@ -87,11 +87,11 @@ done
 cmp runs/x86_64.txt runs/aarch64.txt
 ```
 
-## Release on GitHub and Hugging Face
+## Release on GitHub, Hugging Face and PyPI
 
 Pull requests build both wheels and source distributions. CI runs `twine check --strict` on all four files, so each package needs a readable project description. The [Gym package description](pyproject.toml) has a short example that runs outside the checkout. The [Prime README](integrations/prime/README.md) supplies the client description. Use absolute links in both.
 
-In **Actions → Gym release → Run workflow**, select `main` and leave **Publish** off. This [preview](.github/workflows/publish.yml) builds both Python packages, [stages three Hub folders](docs/training.md#hugging-face-datasets) from the installed wheel, and grades the Docker Space. It creates a GitHub Actions artifact. Nothing goes to the Hub.
+In **Actions → Gym release → Run workflow**, select `main` and leave both publishing inputs off. This [preview](.github/workflows/publish.yml) builds both Python packages, [stages three Hub folders](docs/training.md#hugging-face-datasets) from the installed wheel, and grades the Docker Space. It creates a GitHub Actions artifact. Nothing goes to the Hub or PyPI.
 
 ### One-time setup
 
@@ -107,11 +107,15 @@ Create the GitHub environment `huggingface`, restrict deployments to `main` and 
 
 In each Hub repo’s settings, add a GitHub Actions [trusted publisher](https://huggingface.co/docs/hub/trusted-publishers) with write access for that repo. Match `repository=vincentkoc/openclaw-gym`, `branch=main` and `workflow=publish.yml`. No stored Hub token is needed.
 
+For PyPI, create the GitHub environment `pypi` and restrict deployments to `main`. Configure a [trusted publisher](https://docs.pypi.org/trusted-publishers/) for each package, `openclaw-gym` and `openclaw-gym-prime`, with owner `vincentkoc`, repository `openclaw-gym`, workflow `publish.yml` and environment `pypi`. Use a pending publisher if the project does not exist yet. The publishing job uses OIDC. Do not add a PyPI token secret.
+
 ### Publish a version
 
 1. Download the preview artifact. Check `REVISION`, run `sha256sum -c SHA256SUMS` (`shasum -a 256 -c SHA256SUMS` on macOS) and inspect `openclaw-gym-hub.zip`.
-2. When approved, tag that commit with the Gym version (for example `v0.1.0`). Attach **all seven files inside** the artifact to the GitHub release and publish it.
-3. Run the workflow on the same commit with **Publish** on. It checks the tag and rebuilt asset hashes against the release, updates each repo and reads back the exact files. For a public Space, try `openclaw-gym hf play --space OWNER/openclaw-practice`.
+2. When approved, tag that commit with the Gym version (for example `v1.0.0`). Attach **all seven files inside** the artifact to the GitHub release and publish it.
+3. Run the workflow on the same `main` commit with `publish` on for Hugging Face, `publish_pypi` on for PyPI, or both. Each publisher checks the exact tag, commit, seven-file inventory and rebuilt asset hashes against the release. The two inputs are independent and default to off.
+
+Hugging Face updates each repo and reads back the exact files. For a public Space, try `openclaw-gym hf play --space OWNER/openclaw-practice`. PyPI requires a stable GitHub release and uploads only the matching wheel and source distribution for each Python package. The Hub ZIP, revision and checksums are never sent to PyPI. Verify both package versions and all four file hashes on PyPI after publishing. A partial upload fails visibly. Inspect the published files before deciding how to recover.
 
 Use the preview from Actions for the release. The SQLite version affects the scores and the archive hash.
 
