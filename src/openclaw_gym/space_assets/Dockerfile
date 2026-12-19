@@ -17,7 +17,7 @@ LABEL org.opencontainers.image.title="OpenClaw fruit count" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.description="OpenClaw Gym practice environment for OpenEnv" \
       org.opencontainers.image.source="https://github.com/vincentkoc/openclaw-gym" \
-      org.opencontainers.image.version="0.1.0"
+      org.opencontainers.image.version="1.0.0"
 RUN apt-get update && apt-get install -y --no-install-recommends diffutils libatomic1 libstdc++6 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /opt/gym

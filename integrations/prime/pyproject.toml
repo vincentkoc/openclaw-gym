@@ -1,6 +1,6 @@
 [project]
 name = "openclaw-gym-prime"
-version = "0.1.0"
+version = "1.0.0"
 description = "Prime Intellect Verifiers taskset and harness for OpenClaw Gym"
 readme = "README.md"
 license = "MIT"

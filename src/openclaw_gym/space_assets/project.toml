@@ -1,6 +1,6 @@
 [project]
 name = "openclaw-gym-practice"
-version = "0.1.0"
+version = "1.0.0"
 description = "Run the OpenClaw fruit-count task as a self-contained OpenEnv Space"
 license = "MIT"
 license-files = ["LICENSE"]
