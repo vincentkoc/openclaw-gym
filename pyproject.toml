@@ -23,11 +23,20 @@ openenv = ["anyio>=4,<5", "huggingface-hub>=1.29,<3", "openenv>=1,<2", "fastapi>
 openclaw-gym = "openclaw_gym.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=9,<10", "ruff>=0.17,<0.18", "ty>=1,<2"]
+browser = ["pillow>=12,<14", "playwright>=1.55,<2"]
+dev = [
+    {include-group = "browser"},
+    "pytest>=9,<10",
+    "ruff>=0.17,<0.18",
+    "ty>=1,<2",
+]
 
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]
 build-backend = "uv_build"
+
+[tool.uv.build-backend]
+source-include = ["examples/*.py", "examples/fruit.html"]
 
 [tool.ruff.lint]
 extend-select = ["I", "UP", "B", "ASYNC"]

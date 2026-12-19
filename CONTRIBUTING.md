@@ -15,6 +15,8 @@ LITELLM_LOCAL_MODEL_COST_MAP=True HF_HUB_OFFLINE=1 python -m pytest -q
 
 The tests use local fixtures, Node and loopback peers. They need no Docker daemon, provider credentials or benchmark tasks. Use `python -m pytest -q tests/evaluation` for the evaluation subset. Test the [Prime client](integrations/prime/README.md#check-both-records) in a separate environment.
 
+For the [computer use example](docs/training.md#drive-a-browser-from-a-screenshot), install Google Chrome and run `python -m pytest -q tests/browser_smoke.py`. CI runs this separately. The check uses an offline tab and a fresh profile. It exercises both policies, resets the page and checks a wrong answer. The source distribution includes the example scripts and local page. The wheel keeps the browser dependencies optional.
+
 | Change | Source and proof |
 | --- | --- |
 | Plan, run or CLI behavior | [Manifest](src/openclaw_gym/manifest.py), [runner](src/openclaw_gym/runner.py), [public API tests](tests/test_api.py) and [CLI tests](tests/test_cli.py) |

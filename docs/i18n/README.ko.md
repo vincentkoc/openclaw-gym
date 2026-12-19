@@ -8,9 +8,13 @@ Python으로 [OpenClaw](https://github.com/openclaw/openclaw) 에이전트를 �
 
 [English](../../README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · **한국어** · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Русский](README.ru.md)
 
-OpenClaw Gym은 도구를 사용하는 에이전트를 위한 강화 학습 환경입니다. 에이전트가 과제를 한 번 시도하는 과정을 에피소드라고 합니다. 각 단계에서 정책은 과제의 요구 사항과 이전 도구 호출 결과를 바탕으로 다음 행동을 선택합니다. 에이전트가 작업을 마치면 채점기가 작업 공간에서 실제로 달라진 내용을 확인하고 보상을 반환합니다.
+## 웹 양식을 고치려면 `ls`가 필요할까요?
 
-먼저 Python 함수로 정책을 작성해 모의 도구로 시험한 다음, 컨테이너에서 OpenClaw로 같은 정책을 실행할 수 있습니다. 저장한 실행 기록을 살펴보면 에이전트가 어떤 파일을 읽고 무엇을 썼는지, 채점기가 결과에 어떤 점수를 줬는지 확인할 수 있습니다.
+[ShellBench 예제](../evaluation.md#compare-two-tool-sets)에서 `qwen3-coder:30b`는 같은 과제를 두 번 모두 통과했습니다. 모델 호출 횟수는 `ls`가 있을 때 14회, 없을 때 7회였습니다. 각 조건에서 한 번씩만 실행했고, `exec`로도 파일 목록을 확인할 수 있었습니다.
+
+[Terminal-Bench 예제](../../README.md#check-a-terminal-bench-task)에서는 특정 버전의 과제를 Harbor로 검증합니다. 벤치마크 과제와 실행 기록은 평가에만 사용하세요.
+
+[스크린샷으로 브라우저 조작하기](../training.md#drive-a-browser-from-a-screenshot) · [인덱스 선택 학습하기](../training.md#learn-from-hugging-face-rows) · [선호도 쌍 만들기](../training.md#build-preference-pairs)
 
 ## Docker 없이 시작하기
 

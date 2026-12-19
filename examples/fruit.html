@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Fruit inventory · OpenClaw Gym</title>
+<style>
+  * { box-sizing: border-box }
+  body {
+    margin: 0; padding: 24px 34px; width: 840px; color: #23342c; background: #f5f3ec;
+    display: grid; grid-template-rows: 28px 80px 140px 56px; gap: 20px;
+    font: 16px/1.4 system-ui, sans-serif;
+  }
+  header, form, label { display: flex; align-items: center; gap: 12px }
+  header { font-weight: 700; letter-spacing: -.03em }
+  header svg { color: #ce492d }
+  code { margin-left: auto; color: #61685e; font: 14px monospace }
+  h1 { margin: 0; font: 46px/1.2 Georgia, serif; letter-spacing: -.04em }
+  p { margin: 2px 0 0; color: #61685e }
+  main { display: flex; gap: 13px }
+  button, input {
+    background: #fffefa; border: 1px solid #d8dace; border-radius: 14px;
+    color: inherit; font: 600 16px system-ui, sans-serif;
+  }
+  button { cursor: pointer }
+  button:hover { border-color: #286349 }
+  main button { position: relative; flex: 1; box-shadow: 0 3px 0 #23342c0a }
+  main button[aria-pressed=true] { background: #e2eedf; border: 2px solid #286349 }
+  main button[aria-pressed=true]::after {
+    content: '✓'; position: absolute; top: 8px; right: 12px; color: #286349
+  }
+  main svg { width: 100px; height: 100px }
+  input { width: 84px; height: 52px; text-align: center; font-size: 23px }
+  form button {
+    margin-left: auto; background: #204e3d; color: white;
+    width: 184px; height: 52px; border: 0;
+  }
+  output { color: #286349 }
+  output:not(:empty)::before { content: 'Saved to out/count.txt · ' }
+</style>
+<header>
+  <svg width="28" height="28" viewBox="0 0 28 28" fill="currentColor" aria-hidden="true">
+    <path d="M0 8 14 1l14 7-14 7zM1 11l12 6v11L1 22zM27 11l-12 6v11l12-6z"/>
+  </svg>
+  OpenClaw Gym
+  <code>fruit.txt</code>
+</header>
+<section>
+  <h1>How many pears?</h1>
+  <p>Select the pears or type the total, then save your count.</p>
+</section>
+<main aria-label="Fruit inventory"></main>
+<form>
+  <label><input id="count" inputmode="numeric" pattern="[0-9]+" value="0" required> pears</label>
+  <output></output>
+  <button>Save count　→</button>
+</form>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="pear" viewBox="0 0 100 100">
+    <path d="M48 30Q48 12 61 5" fill="none" stroke="#64432a" stroke-width="5" stroke-linecap="round"/>
+    <path fill="#357155" d="M51 19Q43 2 23 7Q29 24 51 19"/>
+    <path fill="#efb437" d="M49 21C32 21 36 38 24 51C4 75 21 94 49 94C83 94 95 71 74 50C61 38 65 21 49 21"/>
+    <path fill="#d98929" d="M68 43Q91 83 40 93C79 101 96 70 68 43"/>
+    <path d="M26 68q1-6 7-12" stroke="#ffe297" stroke-width="6" fill="none" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="lime" viewBox="0 0 100 100">
+    <path fill="#357155" d="M44 26Q26 1 12 9Q15 28 44 26"/>
+    <circle cx="50" cy="56" r="37" fill="#659431"/>
+    <circle cx="50" cy="56" r="32" fill="#eff4b2"/>
+    <circle cx="50" cy="56" r="27" fill="#b3d04c"/>
+    <path d="M50 27v58M21 56h58M29 35l42 42M29 77l42-42" stroke="#eff4b2" stroke-width="3"/>
+  </symbol>
+  <symbol id="kiwi" viewBox="0 0 100 100">
+    <g transform="rotate(28 50 53)">
+      <ellipse cx="50" cy="53" rx="35" ry="42" fill="#946442"/>
+      <ellipse cx="50" cy="53" rx="30" ry="37" fill="#90b855"/>
+      <ellipse cx="50" cy="53" rx="19" ry="24" fill="#bfd670" stroke="#303b20" stroke-width="5" stroke-dasharray="2.5 5"/>
+      <ellipse cx="50" cy="53" rx="10" ry="14" fill="#fcf3ca"/>
+    </g>
+  </symbol>
+</svg>
+<script>
+  function render(fruits) {
+    const shelf = document.querySelector("main");
+    const count = document.querySelector("input");
+    for (const fruit of fruits) {
+      const tile = document.createElement("button");
+      tile.setAttribute("aria-label", fruit);
+      tile.setAttribute("aria-pressed", "false");
+      tile.innerHTML = '<svg aria-hidden="true"><use/></svg>';
+      tile.querySelector("use").setAttribute("href", "#" + fruit);
+      tile.onclick = () => {
+        tile.ariaPressed = String(tile.ariaPressed !== "true");
+        count.value = shelf.querySelectorAll('[aria-pressed="true"]').length;
+      };
+      shelf.append(tile);
+    }
+    document.querySelector("form").onsubmit = event => {
+      event.preventDefault();
+      document.querySelector("output").value = count.value;
+    };
+  }
+</script>
+</html>

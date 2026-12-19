@@ -8,9 +8,13 @@ Python で [OpenClaw](https://github.com/openclaw/openclaw) エージェント�
 
 [English](../../README.md) · [简体中文](README.zh-CN.md) · **日本語** · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Русский](README.ru.md)
 
-OpenClaw Gym は、ツールを使うエージェントのための強化学習環境です。タスクに 1 回取り組むことを 1 エピソードと呼びます。各ステップで、方策はタスクの内容とそれまでのツールの実行結果をもとに、次の行動を決めます。エージェントが作業を終えると、採点プログラムが作業領域の変更を確認し、報酬を返します。
+## Web フォームの修正に `ls` は必要？
 
-まずは Python 関数で方策を書き、模擬ツールで試してみましょう。その後、コンテナ内の OpenClaw で同じ方策を実行できます。保存したトレースを調べると、エージェントがどのファイルを読み、何を書き込み、どんな評価を受けたかを確認できます。
+[ShellBench の例](../evaluation.md#compare-two-tool-sets)では、`qwen3-coder:30b` が同じ課題に 2 回とも合格しました。モデルの呼び出しは `ls` ありで 14 回、なしで 7 回でした。各条件での試行は 1 回ずつです。`ls` がなくても `exec` でファイル一覧を取得できます。
+
+[Terminal-Bench の例](../../README.md#check-a-terminal-bench-task)では、バージョンを固定した課題を Harbor で検証します。ベンチマークの課題と実行記録は評価にのみ使ってください。
+
+[画面の画像を見てブラウザを操作する](../training.md#drive-a-browser-from-a-screenshot) · [インデックスの選び方を学習する](../training.md#learn-from-hugging-face-rows) · [選好ペアを作る](../training.md#build-preference-pairs)
 
 ## Docker なしで試す
 

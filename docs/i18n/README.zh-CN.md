@@ -8,9 +8,13 @@
 
 [English](../../README.md) · **简体中文** · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Русский](README.ru.md)
 
-OpenClaw Gym 是一个面向工具调用型智能体的强化学习环境。智能体每尝试完成一次任务，就是一个回合。在每一步中，策略会根据任务要求和之前调用工具的结果，决定下一步做什么。智能体完成任务后，评分器会检查工作区里的实际变化并给出奖励。
+## 修复网页表单需要 `ls` 吗？
 
-你可以先用 Python 函数编写策略，配合模拟工具试跑，再在容器中用 OpenClaw 运行同一策略。查看保存的运行轨迹，就能看到智能体读取了哪些文件、写入了什么内容，以及评分器给出的分数。
+在 [ShellBench 示例](../evaluation.md#compare-two-tool-sets)中，`qwen3-coder:30b` 两次都通过了同一道题。提供 `ls` 时，智能体调用模型 14 次，移除后调用 7 次。每种配置只运行了一次。即使没有 `ls`，智能体仍可通过 `exec` 列出文件。
+
+[Terminal-Bench 示例](../../README.md#check-a-terminal-bench-task)演示如何用 Harbor 校验指定版本的任务。基准任务和运行记录仅用于评估，请勿用于训练。
+
+[根据截图操作浏览器](../training.md#drive-a-browser-from-a-screenshot) · [学习选择索引](../training.md#learn-from-hugging-face-rows) · [生成偏好对](../training.md#build-preference-pairs)
 
 ## 不用 Docker，先试一试
 

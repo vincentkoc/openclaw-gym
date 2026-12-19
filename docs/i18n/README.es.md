@@ -8,9 +8,13 @@ Entrena agentes de [OpenClaw](https://github.com/openclaw/openclaw) en Python y 
 
 [English](../../README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · **Español** · [Français](README.fr.md) · [Deutsch](README.de.md) · [Русский](README.ru.md)
 
-OpenClaw Gym es un entorno de aprendizaje por refuerzo para agentes que usan herramientas. Cada intento de resolver una tarea constituye un episodio. En cada paso, tu política decide qué hacer a partir de la tarea y de los resultados de las llamadas anteriores a las herramientas. Cuando el agente termina, un evaluador comprueba qué cambió en el espacio de trabajo y devuelve una recompensa.
+## ¿Hace falta `ls` para corregir un formulario web?
 
-Puedes empezar con una función de Python y herramientas simuladas y después ejecutar la misma política con OpenClaw en un contenedor. Consulta la traza guardada para ver qué archivos leyó el agente, qué escribió y qué puntuación obtuvo.
+En el [ejemplo de ShellBench](../evaluation.md#compare-two-tool-sets), `qwen3-coder:30b` resolvió la misma tarea dos veces. El agente hizo 14 consultas al modelo con `ls` y 7 sin esa herramienta. Es una sola comparación. El agente aún podía listar archivos con `exec`.
+
+La [guía de Terminal-Bench](../../README.md#check-a-terminal-bench-task) explica cómo verificar una versión concreta de una tarea con Harbor. Reserva las pruebas y sus trazas para la evaluación.
+
+[Controlar el navegador con capturas de pantalla](../training.md#drive-a-browser-from-a-screenshot) · [Aprender de consultas SQL](../training.md#learn-from-hugging-face-rows) · [Crear pares de preferencias](../training.md#build-preference-pairs)
 
 ## Pruébalo sin Docker
 
