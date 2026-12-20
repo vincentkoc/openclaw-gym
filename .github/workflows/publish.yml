@@ -10,6 +10,15 @@ on:
         description: Publish the matching stable GitHub release to PyPI
         type: boolean
         default: false
+      pypi_projects:
+        description: PyPI projects to publish (register pending publishers one at a time)
+        type: choice
+        options: [both, gym, prime]
+        default: both
+      pypi_recovery:
+        description: 'Recovery only: JSON with tag, revision and sha256 of the approved SHA256SUMS'
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -20,7 +29,7 @@ concurrency:
 
 jobs:
   prepare:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.pypi_recovery == ''
     runs-on: ubuntu-latest
     timeout-minutes: 25
     outputs:
@@ -121,9 +130,77 @@ jobs:
           python -m pip install --only-binary=:all: huggingface_hub==2.8.0
           python scripts/hub_release.py publish "$RUNNER_TEMP/release/openclaw-gym-hub.zip"
 
+  recover:
+    if: github.ref == 'refs/heads/main' && inputs.pypi_recovery != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      digest: ${{ steps.recover.outputs.digest }}
+      tag: ${{ steps.recover.outputs.tag }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Download the pinned original release without rebuilding
+        id: recover
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env:
+          PUBLISH_HF: ${{ inputs.publish }}
+          PUBLISH_PYPI: ${{ inputs.publish_pypi }}
+          PYPI_PROJECTS: ${{ inputs.pypi_projects }}
+          PYPI_RECOVERY: ${{ inputs.pypi_recovery }}
+        with:
+          script: |
+            await require("./scripts/pypi_release.cjs").recover({github, context, core});
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openclaw-gym-${{ github.sha }}
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+
   pypi:
-    if: inputs.publish_pypi && github.ref == 'refs/heads/main'
-    needs: prepare
+    if: >-
+      !cancelled() && inputs.publish_pypi && github.ref == 'refs/heads/main' &&
+      ((inputs.pypi_recovery == '' && needs.prepare.result == 'success') ||
+       (inputs.pypi_recovery != '' && needs.recover.result == 'success'))
+    needs: [prepare, recover]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      pending: ${{ steps.select.outputs.pending }}
+      projects: ${{ steps.select.outputs.projects }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: openclaw-gym-${{ github.sha }}
+          path: ${{ runner.temp }}/release
+      - name: Verify the release and preflight both PyPI projects
+        id: select
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env:
+          TAG: ${{ needs.prepare.outputs.tag || needs.recover.outputs.tag }}
+          DIGEST: ${{ needs.prepare.outputs.digest || needs.recover.outputs.digest }}
+          PUBLISH_HF: ${{ inputs.publish }}
+          PUBLISH_PYPI: ${{ inputs.publish_pypi }}
+          PYPI_PROJECTS: ${{ inputs.pypi_projects }}
+          PYPI_RECOVERY: ${{ inputs.pypi_recovery }}
+        with:
+          script: |
+            await require("./scripts/pypi_release.cjs").prepare({github, context, core, stage: false});
+
+  upload_pypi:
+    if: >-
+      !cancelled() && needs.pypi.result == 'success' && needs.pypi.outputs.pending == 'true'
+    needs: [prepare, recover, pypi]
+    strategy:
+      max-parallel: 1
+      fail-fast: true
+      matrix: ${{ fromJSON(needs.pypi.outputs.projects) }}
     environment: pypi
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -139,30 +216,21 @@ jobs:
         with:
           name: openclaw-gym-${{ github.sha }}
           path: ${{ runner.temp }}/release
-      - name: Verify every downloaded file against the build
-        env:
-          DIGEST: ${{ needs.prepare.outputs.digest }}
-        run: |
-          cd "$RUNNER_TEMP/release"
-          echo "$DIGEST  SHA256SUMS" | sha256sum -c -
-          sha256sum -c SHA256SUMS
-      - name: Select only the four approved Python distributions
+      - name: Recheck both projects and select only missing approved files
+        id: select
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         env:
-          TAG: ${{ needs.prepare.outputs.tag }}
+          TAG: ${{ needs.prepare.outputs.tag || needs.recover.outputs.tag }}
+          DIGEST: ${{ needs.prepare.outputs.digest || needs.recover.outputs.digest }}
+          PUBLISH_HF: ${{ inputs.publish }}
+          PUBLISH_PYPI: ${{ inputs.publish_pypi }}
+          PYPI_PROJECTS: ${{ matrix.project }}
+          PYPI_RECOVERY: ${{ inputs.pypi_recovery }}
         with:
           script: |
-            const fs = require("node:fs");
-            const path = require("node:path");
-            const directory = path.join(process.env.RUNNER_TEMP, "release");
-            const packages = await require("./scripts/verify_release.cjs")({
-              github, context, tag: process.env.TAG, directory, stable: true
-            });
-            fs.mkdirSync("pypi-dist");
-            for (const name of packages) {
-              fs.copyFileSync(path.join(directory, name), path.join("pypi-dist", name));
-            }
-      - name: Publish both packages with PyPI trusted publishing
+            await require("./scripts/pypi_release.cjs").prepare({github, context, core});
+      - name: Publish the missing distributions with PyPI trusted publishing
+        if: steps.select.outputs.pending == 'true'
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
-          packages-dir: pypi-dist/
+          packages-dir: pypi-dist/${{ matrix.project }}/

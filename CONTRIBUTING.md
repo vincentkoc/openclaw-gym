@@ -107,7 +107,9 @@ Create the GitHub environment `huggingface`, restrict deployments to `main` and 
 
 In each Hub repo’s settings, add a GitHub Actions [trusted publisher](https://huggingface.co/docs/hub/trusted-publishers) with write access for that repo. Match `repository=vincentkoc/openclaw-gym`, `branch=main` and `workflow=publish.yml`. No stored Hub token is needed.
 
-For PyPI, create the GitHub environment `pypi` and restrict deployments to `main`. Configure a [trusted publisher](https://docs.pypi.org/trusted-publishers/) for each package, `openclaw-gym` and `openclaw-gym-prime`, with owner `vincentkoc`, repository `openclaw-gym`, workflow `publish.yml` and environment `pypi`. Use a pending publisher if the project does not exist yet. The publishing job uses OIDC. Do not add a PyPI token secret.
+For PyPI, create the GitHub environment `pypi` and restrict deployments to `main`. Configure a [trusted publisher](https://docs.pypi.org/trusted-publishers/) for each package, `openclaw-gym` and `openclaw-gym-prime`, with owner `vincentkoc`, repository `openclaw-gym`, workflow `publish.yml` and environment `pypi`. The publishing jobs use OIDC. Do not add a PyPI token secret.
+
+Register new projects one at a time. PyPI allows only one pending publisher with that exact configuration. Register Gym's pending publisher and run with `publish_pypi` on and `pypi_projects=gym`. Once Gym exists, register Prime's pending publisher and run with `pypi_projects=prime`. Existing projects can share the trusted publisher configuration. Use `both` after both projects exist.
 
 ### Publish a version
 
@@ -115,7 +117,15 @@ For PyPI, create the GitHub environment `pypi` and restrict deployments to `main
 2. When approved, tag that commit with the Gym version (for example `v1.0.0`). Attach **all seven files inside** the artifact to the GitHub release and publish it.
 3. Run the workflow on the same `main` commit with `publish` on for Hugging Face, `publish_pypi` on for PyPI, or both. Each publisher checks the exact tag, commit, seven-file inventory and rebuilt asset hashes against the release. The two inputs are independent and default to off.
 
-Hugging Face updates each repo and reads back the exact files. For a public Space, try `openclaw-gym hf play --space OWNER/openclaw-practice`. PyPI requires a stable GitHub release and uploads only the matching wheel and source distribution for each Python package. The Hub ZIP, revision and checksums are never sent to PyPI. Verify both package versions and all four file hashes on PyPI after publishing. A partial upload fails visibly. Inspect the published files before deciding how to recover.
+Hugging Face updates each repo and reads back the exact files. For a public Space, try `openclaw-gym hf play --space OWNER/openclaw-practice`. PyPI requires a stable GitHub release. It checks both projects before any upload and again immediately before each package's upload. Only exact existing filenames, hashes and sizes are omitted. Yanked, unexpected or conflicting files stop publication. Each package uses its own publishing job. Prime runs first when both need files. A complete release is a clean no-op. The Hub ZIP, revision and checksums are never sent to PyPI. Verify both package versions and all four file hashes on PyPI after publishing.
+
+### Recover a partial PyPI upload
+
+Keep the original release and its assets unchanged. After reviewing a workflow repair on `main`, select that branch in **Gym release**. Turn `publish_pypi` on and leave `publish` off. Choose `gym`, `prime` or `both` for `pypi_projects`. Set `pypi_recovery` to a JSON object containing the stable release `tag`, its original 40-character `revision`, and the approved SHA256 of its `SHA256SUMS` file in `sha256`.
+
+Recovery downloads the seven original GitHub release assets. It runs the verification code from the selected `main` commit without rebuilding or executing release code. The tag, revision, manifest hash, every manifest entry and every GitHub asset digest must agree. Recovery cannot publish to Hugging Face. Only a 404 means a PyPI version is absent. Other registry errors stop the run. Existing exact files are preserved and only missing distributions are uploaded. No `skip-existing` override is used.
+
+If a pending publisher created only one project, confirm that project's files before registering the other pending publisher. Select the individual project until its bootstrap is complete. Do not rerun a failed upload without reconciling the registry state.
 
 Use the preview from Actions for the release. The SQLite version affects the scores and the archive hash.
 
